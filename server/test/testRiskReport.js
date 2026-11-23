@@ -408,10 +408,13 @@ test("controller returns the generated report for a completed inspection", async
     const response = mockResponse();
 
     await checkUrl(
-        { body: { url: "https://example.com/" } },
+        { body: { url: "https://example.com/" }, user: { id: "507f1f77bcf86cd799439011" } },
         response,
         {
-            inspectUrl: async () => completedInspection()
+            inspectUrl: async () => completedInspection(),
+            Scan: {
+                create: async (doc) => ({ _id: "507f1f77bcf86cd799439099", ...doc })
+            }
         }
     );
 
@@ -424,7 +427,7 @@ test("controller returns an inconclusive report when inspection fails", async ()
     const response = mockResponse();
 
     await checkUrl(
-        { body: { url: "https://example.com/" } },
+        { body: { url: "https://example.com/" }, user: { id: "507f1f77bcf86cd799439011" } },
         response,
         {
             inspectUrl: async () => {
@@ -432,6 +435,9 @@ test("controller returns an inconclusive report when inspection fails", async ()
                     new Error("DNS failure"),
                     { code: "DNS_FAILED" }
                 );
+            },
+            Scan: {
+                create: async (doc) => ({ _id: "507f1f77bcf86cd799439099", ...doc })
             }
         }
     );

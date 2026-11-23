@@ -1,7 +1,7 @@
-
 import validateurl from "../utils/validateurl.js";
 import inspectUrl from "../utils/inspectUrl.js";
 import generateRiskReport from "../utils/generateRiskReport.js";
+import Scan from "../models/scan.js";
 
 async function checkUrl(req, res, dependencies = {}) {
     const url = req.body?.url;
@@ -13,12 +13,21 @@ async function checkUrl(req, res, dependencies = {}) {
         });
     }
 
+    const userId = req.user?.id;
+    if (!userId) {
+        return res.status(401).json({
+            message: "Authorization token missing or invalid"
+        });
+    }
+
     const inspect = dependencies.inspectUrl ?? inspectUrl;
     const generateReport = dependencies.generateRiskReport ?? generateRiskReport;
+    const ScanModel = dependencies.Scan ?? Scan;
 
+    let report;
     try {
         const inspection = await inspect(url);
-        return res.status(200).json(generateReport(url, inspection));
+        report = generateReport(url, inspection);
     } catch (error) {
         const reportError = error?.code
             ? error
@@ -26,7 +35,29 @@ async function checkUrl(req, res, dependencies = {}) {
                 code: "INSPECTION_FAILED"
             });
 
-        return res.status(200).json(generateReport(url, null, reportError));
+        report = generateReport(url, null, reportError);
+    }
+
+    try {
+        const savedScan = await ScanModel.create({
+            userId,
+            url: report.url,
+            assessment: report.assessment,
+            signals: report.signals,
+            inspection: report.inspection,
+            reputation: report.reputation,
+            limitations: report.limitations
+        });
+
+        return res.status(200).json({
+            id: savedScan._id.toString(),
+            ...report
+        });
+    } catch (dbError) {
+        console.error("Scan persistence failed:", dbError.message);
+        return res.status(500).json({
+            message: "Failed to persist scan report"
+        });
     }
 }
 

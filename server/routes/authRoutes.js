@@ -1,10 +1,12 @@
 import express from "express";
-import { registerUser } from "../controllers/authController.js";
-import { loginUser } from "../controllers/authController.js";
-import { getMe} from "../controllers/authController.js";
+import { registerUser, loginUser, getMe } from "../controllers/authController.js";
 import authMiddleware from "../middleware/authMiddleware.js";
-const router= express.Router();
-router.post("/register",registerUser);
-router.post("/login",loginUser);
-router.get("/me",authMiddleware,getMe);
+import { authRateLimiter } from "../middleware/rateLimiter.js";
+
+const router = express.Router();
+
+router.post("/register", authRateLimiter, registerUser);
+router.post("/login", authRateLimiter, loginUser);
+router.get("/me", authMiddleware, getMe);
+
 export default router;
