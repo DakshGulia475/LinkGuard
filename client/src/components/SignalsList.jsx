@@ -66,9 +66,10 @@ function SignalCategorySection({ title, signals = [] }) {
       <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
         {signals.map((signal, idx) => {
           const hasEvidence = signal.evidence && Object.keys(signal.evidence).length > 0;
+          const points = typeof signal.points === 'number' ? signal.points : 0;
           return (
             <div
-              key={signal.id || idx}
+              key={`${signal.id || 'sig'}-${idx}`}
               style={{
                 backgroundColor: 'var(--color-surface)',
                 border: '1px solid var(--color-border)',
@@ -83,7 +84,25 @@ function SignalCategorySection({ title, signals = [] }) {
                 <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
                   {signal.id}
                 </span>
-                <SeverityBadge severity={signal.severity} />
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  {points > 0 && (
+                    <span
+                      className="mono"
+                      style={{
+                        fontSize: '0.6875rem',
+                        fontWeight: 600,
+                        padding: '2px 6px',
+                        borderRadius: 'var(--radius-sm)',
+                        backgroundColor: 'var(--color-risk-high-bg)',
+                        color: 'var(--color-risk-high)',
+                        border: '1px solid var(--color-risk-high-border)',
+                      }}
+                    >
+                      +{points} pts
+                    </span>
+                  )}
+                  <SeverityBadge severity={signal.severity} />
+                </div>
               </div>
 
               <div style={{ fontSize: '0.875rem', color: 'var(--color-text-primary)', lineHeight: 1.4 }}>
@@ -124,13 +143,14 @@ export default function SignalsList({ signals }) {
     );
   }
 
-  const { url = [], redirects = [], http = [] } = signals;
+  const { url = [], redirects = [], tls = [], http = [] } = signals;
 
   return (
     <div>
-      <SignalCategorySection title="URL & Protocol Signals" signals={url} />
+      <SignalCategorySection title="URL & Hostname Signals" signals={url} />
       <SignalCategorySection title="Redirect Chain Signals" signals={redirects} />
-      <SignalCategorySection title="HTTP Response Signals" signals={http} />
+      <SignalCategorySection title="TLS & Certificate Signals" signals={tls} />
+      <SignalCategorySection title="HTTP & Inspection Signals" signals={http} />
     </div>
   );
 }

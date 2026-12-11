@@ -71,7 +71,7 @@ const registerUser = async (req, res) => {
         });
     }
 
-    console.error("Registration error:", error);
+    console.error("Registration error:", error.message);
 
     return res.status(500).json({
         message: "Internal server error"
@@ -137,7 +137,7 @@ const loginUser =async (req,res)=>{
      );
    }
    catch(error){
-        console.error("Login error:", error);
+        console.error("Login error:", error.message);
     return res.status(500).json({
         message: "Internal server error"
     });
@@ -164,7 +164,7 @@ const getMe= async(req,res)=>{
       )
     }
     catch(error){
-    console.error("Login error:", error);
+    console.error("Session lookup error:", error.message);
     return res.status(500).json({
         message: "Internal server error"
     });

@@ -1,4 +1,3 @@
-
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -43,20 +42,25 @@ function mockResponse() {
     };
 }
 
-test("report has the complete schema and honest reputation limitations", () => {
+test("report has the complete V2-only schema and honest reputation limitations", () => {
     const report = generateRiskReport(
         "https://example.com/",
         completedInspection()
     );
 
+    assert.equal(report.schemaVersion, 2);
     assert.equal(report.url, "https://example.com/");
-    assert.deepEqual(
-        Object.keys(report.assessment),
-        ["riskLevel", "status", "summary", "reasons"]
-    );
+    assert.equal(report.assessment.threatRisk, "LOW");
+    assert.equal(report.assessment.securityPosture, "STRONG");
+    assert.equal(report.assessment.inspectionConfidence, "HIGH");
+    assert.equal(report.assessment.policyStatus, "ALLOWED");
+    assert.equal(report.assessment.threatScore, 0);
+    assert.equal(report.assessment.securityPostureScore, 100);
+    assert.equal(report.assessment.riskLevel, undefined);
+    assert.equal(report.assessment.status, undefined);
     assert.deepEqual(
         Object.keys(report.signals),
-        ["url", "redirects", "http"]
+        ["url", "redirects", "tls", "http"]
     );
 
     for (const group of Object.values(report.signals)) {
@@ -71,8 +75,6 @@ test("report has the complete schema and honest reputation limitations", () => {
     assert.equal(report.reputation.status, "not_checked");
     assert.equal(report.reputation.provider, null);
     assert.ok(report.limitations.length > 0);
-    assert.equal(report.assessment.riskLevel, "low");
-    assert.equal(report.assessment.status, "completed");
 });
 
 test("HTTPS is informational and HTTP produces a warning", () => {
@@ -114,8 +116,9 @@ test("embedded URL credentials produce a warning without exposing them", () => {
     assert.equal(signal.severity, "warning");
     assert.equal(signal.evidence.usernamePresent, true);
     assert.equal(signal.evidence.passwordPresent, true);
-    assert.equal(report.assessment.riskLevel, "inconclusive");
-    assert.equal(report.assessment.status, "inconclusive");
+    assert.equal(report.assessment.threatRisk, "UNKNOWN");
+    assert.equal(report.assessment.policyStatus, "REJECTED_INPUT");
+    assert.equal(report.assessment.inspectionConfidence, "NONE");
     assert.ok(!JSON.stringify(report).includes("secret"));
 });
 
@@ -150,7 +153,7 @@ test("cross-host redirects produce a warning", () => {
 
     const signals = analyzeUrl(inspection.originalUrl, inspection);
 
-    assert.ok(signals.some(s => s.id === "redirect.cross_host"));
+    assert.ok(signals.some(s => s.id === "redirect.cross_domain"));
 });
 
 test("multiple redirects are reported when there are more than one", () => {
@@ -176,7 +179,7 @@ test("multiple redirects are reported when there are more than one", () => {
     );
 });
 
-test("blocked private redirect is a high-severity event, not proof of maliciousness", () => {
+test("blocked private redirect is a high-severity policy event, not proof of maliciousness", () => {
     const error = Object.assign(
         new Error("Prohibited destination IP address"),
         {
@@ -201,8 +204,9 @@ test("blocked private redirect is a high-severity event, not proof of maliciousn
         error
     );
 
-    assert.equal(report.assessment.riskLevel, "inconclusive");
-    assert.equal(report.assessment.status, "partial");
+    assert.equal(report.assessment.threatRisk, "UNKNOWN");
+    assert.equal(report.assessment.policyStatus, "BLOCKED_SSRF");
+    assert.equal(report.assessment.inspectionConfidence, "LIMITED");
 
     assert.ok(
         report.signals.redirects.some(
@@ -217,7 +221,7 @@ test("blocked private redirect is a high-severity event, not proof of maliciousn
         report.assessment.reasons.some(
             reason =>
                 reason.includes(
-                    "blocked a redirect to a prohibited destination"
+                    "prohibited private or internal destination"
                 )
         )
     );
@@ -255,11 +259,12 @@ test("prohibited hostname redirect is reported even when blocked URL is not an I
         )
     );
 
-    assert.equal(report.assessment.riskLevel, "inconclusive");
-    assert.equal(report.assessment.status, "partial");
+    assert.equal(report.assessment.threatRisk, "UNKNOWN");
+    assert.equal(report.assessment.policyStatus, "BLOCKED_SSRF");
+    assert.equal(report.assessment.inspectionConfidence, "LIMITED");
 });
 
-test("404 is a completed inspection, not an inspection failure", () => {
+test("404 is an inspected HTTP response with LIMITED confidence and NOT_APPLICABLE posture", () => {
     const inspection = completedInspection({ statusCode: 404 });
     const report = generateRiskReport(
         inspection.originalUrl,
@@ -267,11 +272,13 @@ test("404 is a completed inspection, not an inspection failure", () => {
     );
 
     assert.equal(report.inspection.httpStatus, 404);
-    assert.equal(report.assessment.status, "completed");
+    assert.equal(report.assessment.inspectionConfidence, "LIMITED");
+    assert.equal(report.assessment.securityPosture, "NOT_APPLICABLE");
+    assert.equal(report.assessment.threatRisk, "UNKNOWN");
     assert.ok(report.signals.http.some(s => s.id === "http.status"));
 });
 
-test("response metadata and missing hardening headers are represented", () => {
+test("response metadata and missing hardening headers yield WEAK posture and LOW threatRisk", () => {
     const inspection = completedInspection({
         contentType: "text/html",
         responseBytes: 2048,
@@ -300,10 +307,12 @@ test("response metadata and missing hardening headers are represented", () => {
         )
     );
 
-    assert.equal(report.assessment.riskLevel, "medium");
+    assert.equal(report.assessment.threatRisk, "LOW");
+    assert.equal(report.assessment.securityPosture, "WEAK");
+    assert.equal(report.assessment.securityPostureScore, 35);
 });
 
-test("warning signals yield medium risk; HTTPS alone does not prove safety", () => {
+test("HTTP-only website yields WEAK security posture and LOW threatRisk without threat signals", () => {
     const inspection = completedInspection({
         securityHeaders: {
             strictTransportSecurity: true,
@@ -319,12 +328,15 @@ test("warning signals yield medium risk; HTTPS alone does not prove safety", () 
         "http://example.com/",
         {
             ...inspection,
-            originalUrl: "http://example.com/"
+            originalUrl: "http://example.com/",
+            finalUrl: "http://example.com/"
         }
     );
 
-    assert.equal(report.assessment.riskLevel, "medium");
-    assert.equal(report.assessment.status, "completed");
+    assert.equal(report.assessment.threatRisk, "LOW");
+    assert.equal(report.assessment.securityPosture, "WEAK");
+    assert.equal(report.assessment.inspectionConfidence, "HIGH");
+    assert.equal(report.assessment.policyStatus, "ALLOWED");
 });
 
 test("embedded credentials alone do not establish high risk", () => {
@@ -336,11 +348,11 @@ test("embedded credentials alone do not establish high risk", () => {
         })
     );
 
-    assert.equal(report.assessment.riskLevel, "inconclusive");
-    assert.equal(report.assessment.status, "inconclusive");
+    assert.equal(report.assessment.threatRisk, "UNKNOWN");
+    assert.equal(report.assessment.inspectionConfidence, "NONE");
 });
 
-test("inspection failure without high-concern evidence is inconclusive", () => {
+test("inspection failure without high-concern evidence yields UNKNOWN threatRisk and NONE confidence", () => {
     const error = Object.assign(new Error("Timed out"), {
         code: "INSPECTION_TIMEOUT"
     });
@@ -351,22 +363,26 @@ test("inspection failure without high-concern evidence is inconclusive", () => {
         error
     );
 
-    assert.equal(report.assessment.riskLevel, "inconclusive");
-    assert.equal(report.assessment.status, "inconclusive");
+    assert.equal(report.assessment.threatRisk, "UNKNOWN");
+    assert.equal(report.assessment.inspectionConfidence, "NONE");
 
     assert.ok(
         report.signals.http.some(s => s.id === "inspection.failed")
     );
 });
 
-test("partial inspection does not turn an ordinary warning into a maliciousness claim", () => {
+test("partial inspection preserves LIMITED confidence without claiming maliciousness", () => {
     const error = Object.assign(new Error("Request failed"), {
         code: "REQUEST_FAILED",
         partialInspection: {
             originalUrl: "http://example.com/",
             finalUrl: "http://example.com/",
-            redirectCount: 0,
-            redirectChain: []
+            redirectCount: 1,
+            redirectChain: [{
+                statusCode: 302,
+                from: "http://example.com/",
+                to: "http://example.com/next"
+            }]
         }
     });
 
@@ -376,8 +392,8 @@ test("partial inspection does not turn an ordinary warning into a maliciousness 
         error
     );
 
-    assert.equal(report.assessment.riskLevel, "inconclusive");
-    assert.equal(report.assessment.status, "partial");
+    assert.equal(report.assessment.threatRisk, "UNKNOWN");
+    assert.equal(report.assessment.inspectionConfidence, "LIMITED");
     assert.match(
         report.assessment.summary,
         /insufficient evidence/i
@@ -401,10 +417,11 @@ test("invalid URL is rejected before inspection", async () => {
 
     assert.equal(response.statusCode, 400);
     assert.equal(response.body.valid, false);
+    assert.equal(response.body.assessment.policyStatus, "REJECTED_INPUT");
     assert.equal(inspectionCalls, 0);
 });
 
-test("controller returns the generated report for a completed inspection", async () => {
+test("controller returns the generated V2 report for a completed inspection", async () => {
     const response = mockResponse();
 
     await checkUrl(
@@ -419,11 +436,12 @@ test("controller returns the generated report for a completed inspection", async
     );
 
     assert.equal(response.statusCode, 200);
-    assert.equal(response.body.assessment.riskLevel, "low");
+    assert.equal(response.body.schemaVersion, 2);
+    assert.equal(response.body.assessment.threatRisk, "LOW");
     assert.equal(response.body.reputation.status, "not_checked");
 });
 
-test("controller returns an inconclusive report when inspection fails", async () => {
+test("controller returns an UNKNOWN threatRisk report when inspection fails", async () => {
     const response = mockResponse();
 
     await checkUrl(
@@ -443,12 +461,12 @@ test("controller returns an inconclusive report when inspection fails", async ()
     );
 
     assert.equal(response.statusCode, 200);
-    assert.equal(response.body.assessment.riskLevel, "inconclusive");
-    assert.equal(response.body.assessment.status, "inconclusive");
+    assert.equal(response.body.assessment.threatRisk, "UNKNOWN");
+    assert.equal(response.body.assessment.inspectionConfidence, "NONE");
     assert.match(response.body.assessment.summary, /DNS failure/);
 });
 
-test("truncated large response preserves completed status, headers, and non-inconclusive risk level", () => {
+test("truncated large response preserves HIGH confidence, headers, and LOW threatRisk", () => {
     const inspection = completedInspection({
         responseBytes: 64 * 1024,
         bodyTruncated: true
@@ -456,21 +474,21 @@ test("truncated large response preserves completed status, headers, and non-inco
 
     const report = generateRiskReport(inspection.originalUrl, inspection);
 
-    assert.equal(report.assessment.status, "completed");
-    assert.equal(report.assessment.riskLevel, "low");
+    assert.equal(report.assessment.inspectionConfidence, "HIGH");
+    assert.equal(report.assessment.threatRisk, "LOW");
     assert.equal(report.inspection.httpStatus, 200);
     assert.equal(report.inspection.bodyTruncated, true);
     assert.equal(report.inspection.securityHeaders.contentSecurityPolicy, true);
     assert.ok(report.signals.http.some(s => s.id === "http.body_truncated" && s.severity === "info"));
 });
 
-test("genuine DNS, TLS, and timeout errors remain distinguishable in inconclusive reports", () => {
+test("genuine DNS, TLS, and timeout errors remain distinguishable in UNKNOWN reports", () => {
     const timeoutReport = generateRiskReport(
         "https://example.com/",
         null,
         Object.assign(new Error("Request timed out"), { code: "REQUEST_TIMEOUT" })
     );
-    assert.equal(timeoutReport.assessment.riskLevel, "inconclusive");
+    assert.equal(timeoutReport.assessment.threatRisk, "UNKNOWN");
     assert.match(timeoutReport.assessment.summary, /timed out/i);
 
     const tlsReport = generateRiskReport(
@@ -481,7 +499,8 @@ test("genuine DNS, TLS, and timeout errors remain distinguishable in inconclusiv
             { code: "REQUEST_FAILED", causeCode: "CERT_HAS_EXPIRED" }
         )
     );
-    assert.equal(tlsReport.assessment.riskLevel, "inconclusive");
+    assert.equal(tlsReport.assessment.threatRisk, "UNKNOWN");
+    assert.equal(tlsReport.assessment.securityPosture, "WEAK");
     assert.match(tlsReport.assessment.summary, /TLS handshake/i);
     const failedSignal = tlsReport.signals.http.find(s => s.id === "inspection.failed");
     assert.equal(failedSignal.evidence.code, "REQUEST_FAILED");

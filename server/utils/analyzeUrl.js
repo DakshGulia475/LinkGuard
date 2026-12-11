@@ -1,17 +1,38 @@
-
 import net from "node:net";
+import { parse as parseDomain } from "tldts";
+import isPublicIp from "./isPublicIp.js";
+import { isShortenerHostname } from "./shorteners.js";
+import { analyzeRedirects, extractHostInfo } from "./classifyRedirects.js";
+import { isTlsError } from "./requestUrl.js";
 
-const SECURITY_HEADERS = [
-    "contentSecurityPolicy",
-    "xContentTypeOptions",
-    "xFrameOptions"
-];
+const DEEP_SUBDOMAIN_THRESHOLD = 3;
 
-function addSignal(signals, id, severity, message, evidence = {}) {
-    signals.push({ id, severity, message, evidence });
+const INSPECTION_ERROR_LABELS = {
+    URL_INVALID: "URL syntax or protocol is invalid",
+    URL_CREDENTIALS_REJECTED: "Embedded credentials in the URL were rejected by input validation",
+    HOSTNAME_INVALID: "Destination hostname syntax is invalid or reserved",
+    DESTINATION_PROHIBITED: "Destination is prohibited by SSRF security policy",
+    DNS_TIMEOUT: "DNS resolution timed out",
+    DNS_FAILED: "DNS resolution failed",
+    REQUEST_TIMEOUT: "Target HTTP/TLS request timed out",
+    INSPECTION_TIMEOUT: "Inspection deadline exceeded",
+    REDIRECT_LIMIT: "Maximum redirect limit exceeded",
+    REDIRECT_LOOP: "Redirect loop detected"
+};
+
+function addSignal(signals, id, severity, message, evidence = {}, { points = 0, category = null } = {}) {
+    signals.push({
+        id,
+        severity,
+        message,
+        points,
+        category: category || id.split(".")[0],
+        evidence
+    });
 }
 
 function safeUrl(input) {
+    if (!input || typeof input !== "string") return null;
     try {
         const url = new URL(input);
         url.username = "";
@@ -23,28 +44,22 @@ function safeUrl(input) {
     }
 }
 
-const INSPECTION_ERROR_LABELS = {
-    DNS_TIMEOUT: "DNS resolution timed out",
-    HOSTNAME_INVALID: "Destination hostname is invalid or prohibited",
-    DESTINATION_PROHIBITED: "Destination IP address is prohibited by security policy",
-    REQUEST_TIMEOUT: "Target HTTP/TLS request timed out",
-    INSPECTION_TIMEOUT: "Inspection deadline exceeded",
-    REDIRECT_LIMIT: "Maximum redirect limit exceeded",
-    REDIRECT_LOOP: "Redirect loop detected"
-};
-
 function describeInspectionError(inspectionError) {
     if (!inspectionError) {
         return null;
     }
 
     const code = inspectionError.code ?? "INSPECTION_FAILED";
-    if (INSPECTION_ERROR_LABELS[code]) {
+    if (code !== "DNS_FAILED" && INSPECTION_ERROR_LABELS[code]) {
         return INSPECTION_ERROR_LABELS[code];
     }
 
     if (typeof inspectionError.message === "string" && inspectionError.message.trim()) {
         return inspectionError.message.trim();
+    }
+
+    if (INSPECTION_ERROR_LABELS[code]) {
+        return INSPECTION_ERROR_LABELS[code];
     }
 
     return "HTTP inspection failed";
@@ -58,7 +73,120 @@ function getHostname(input) {
     }
 }
 
-function analyzeUrl(inputUrl, inspection = null, inspectionError = null) {
+function safeDecode(value) {
+    if (!value) return "";
+    try {
+        return decodeURIComponent(value);
+    } catch {
+        return value;
+    }
+}
+
+function detectUserinfoSpoof(parsed, actualHost) {
+    const rawUser = safeDecode(parsed.username || "").trim();
+    if (!rawUser) {
+        return { isSpoof: false, spoofTarget: null };
+    }
+
+    // URL scheme inside username (e.g., https://paypal.com@evil.com or http://... )
+    if (/^https?:\/\//i.test(rawUser)) {
+        return { isSpoof: true, spoofTarget: rawUser.slice(0, 120) };
+    }
+
+    if (rawUser.includes("@")) {
+        return { isSpoof: false, spoofTarget: null };
+    }
+
+    const candidate = rawUser.toLowerCase().replace(/\.$/, "");
+    if (net.isIP(candidate) !== 0) {
+        return {
+            isSpoof: candidate !== actualHost,
+            spoofTarget: candidate
+        };
+    }
+
+    const parsedCandidate = parseDomain(candidate, { allowPrivateDomains: false });
+    if (
+        (parsedCandidate.isIcann === true || /^www\./i.test(candidate)) &&
+        candidate !== actualHost
+    ) {
+        return { isSpoof: true, spoofTarget: candidate };
+    }
+
+    return { isSpoof: false, spoofTarget: null };
+}
+
+function countSubdomainLabels(hostname) {
+    if (!hostname || net.isIP(hostname) !== 0) return 0;
+    const parsed = parseDomain(hostname, { allowPrivateDomains: false });
+    if (parsed.domain) {
+        return parsed.subdomain
+            ? parsed.subdomain.split(".").filter(Boolean).length
+            : 0;
+    }
+    const labels = hostname.toLowerCase().replace(/\.$/, "").split(".").filter(Boolean);
+    return Math.max(0, labels.length - 2);
+}
+
+function hasTlsIdentityMismatch(inspectionError, hopTelemetry) {
+    if (
+        inspectionError?.causeCode === "ERR_TLS_CERT_ALTNAME_INVALID" ||
+        (typeof inspectionError?.message === "string" &&
+            /ERR_TLS_CERT_ALTNAME_INVALID|altname|hostname.*mismatch|subject.*does not match/i.test(
+                inspectionError.message
+            ))
+    ) {
+        return true;
+    }
+    return Array.isArray(hopTelemetry) && hopTelemetry.some(
+        h =>
+            h.failureCategory === "TLS_FAILED" &&
+            typeof h.failureMessage === "string" &&
+            /ERR_TLS_CERT_ALTNAME_INVALID|altname|hostname.*mismatch/i.test(h.failureMessage)
+    );
+}
+
+function hasAnyTlsFailure(inspectionError, hopTelemetry) {
+    if (Array.isArray(hopTelemetry) && hopTelemetry.some(h => h.tlsVerified === false || h.failureCategory === "TLS_FAILED")) {
+        return true;
+    }
+    if (inspectionError && isTlsError(inspectionError)) {
+        return true;
+    }
+    return false;
+}
+
+function determineHttpHopContacted(parsed, inspection, inspectionError, hopTelemetry, redirectChain) {
+    if (Array.isArray(hopTelemetry) && hopTelemetry.length > 0) {
+        return hopTelemetry.some(h => h.destinationContacted && h.protocol === "http:");
+    }
+    if (inspection) {
+        if (parsed.protocol === "http:") return true;
+        return redirectChain.some(hop => {
+            try {
+                return new URL(hop.from).protocol === "http:" || new URL(hop.to).protocol === "http:";
+            } catch {
+                return false;
+            }
+        });
+    }
+    if (!inspection && !inspectionError) {
+        return parsed.protocol === "http:";
+    }
+    // Partial inspection error without hopTelemetry
+    if (redirectChain.length > 0) {
+        return redirectChain.some(hop => {
+            try {
+                return new URL(hop.from).protocol === "http:";
+            } catch {
+                return false;
+            }
+        });
+    }
+    return false;
+}
+
+function analyzeUrlDetailed(inputUrl, inspection = null, inspectionError = null) {
     const signals = [];
     let parsed;
 
@@ -69,137 +197,231 @@ function analyzeUrl(inputUrl, inspection = null, inspectionError = null) {
             signals,
             "inspection.failed",
             "info",
-            "The URL could not be parsed for analysis."
+            "The URL syntax is invalid and could not be parsed.",
+            { code: inspectionError?.code || "URL_INVALID" }
         );
-        return signals;
-    }
-
-    const hostname = getHostname(inputUrl);
-
-    // Embedded credentials can disguise a destination, but are not
-    // sufficient evidence that the URL is malicious.
-    if (parsed.username || parsed.password) {
-        addSignal(
+        return {
             signals,
-            "url.userinfo",
-            "warning",
-            "The URL contains embedded user-information fields. Verify the actual destination before trusting it.",
-            {
-                usernamePresent: Boolean(parsed.username),
-                passwordPresent: Boolean(parsed.password)
-            }
-        );
+            redirectAnalysis: analyzeRedirects({ initialUrl: inputUrl }),
+            tlsFailed: false
+        };
     }
 
-    if (parsed.protocol === "https:") {
+    const result = inspection ?? inspectionError?.partialInspection ?? null;
+    const hopTelemetry = result?.hopTelemetry ?? [];
+    const redirectChain = result?.redirectChain ?? [];
+    const initialUrl = safeUrl(result?.originalUrl ?? inputUrl) ?? safeUrl(inputUrl);
+    const finalUrl = safeUrl(result?.finalUrl) ?? initialUrl;
+    const initialHostname = getHostname(inputUrl)?.toLowerCase() ?? null;
+    const finalInfo = finalUrl ? extractHostInfo(finalUrl) : null;
+
+    // 1. Embedded credentials (never leak raw credentials in evidence)
+    if (parsed.username || parsed.password) {
+        const spoofCheck = detectUserinfoSpoof(parsed, initialHostname || "");
+        if (spoofCheck.isSpoof) {
+            addSignal(
+                signals,
+                "url.userinfo_spoof",
+                "high",
+                "The URL embeds domain-like credentials before '@' that appear to spoof a different domain. Embedded credentials are rejected and never transmitted.",
+                {
+                    usernamePresent: Boolean(parsed.username),
+                    passwordPresent: Boolean(parsed.password),
+                    spoofedPatternDetected: true
+                },
+                { points: 35, category: "url" }
+            );
+        } else {
+            addSignal(
+                signals,
+                "url.userinfo",
+                "warning",
+                "The URL contains embedded user-information fields. Verify the actual destination before trusting it.",
+                {
+                    usernamePresent: Boolean(parsed.username),
+                    passwordPresent: Boolean(parsed.password)
+                },
+                { points: 10, category: "url" }
+            );
+        }
+    }
+
+    // 2. Protocol signals:
+    // - url.https: final URL uses HTTPS, even if an earlier hop used HTTP.
+    // - url.http: at least one HTTP hop was actually contacted.
+    const finalProtocol = finalInfo?.protocol || parsed.protocol;
+    if (finalProtocol === "https:") {
         addSignal(
             signals,
             "url.https",
             "info",
-            "The URL uses HTTPS.",
-            { protocol: parsed.protocol }
+            "The destination URL uses HTTPS.",
+            { protocol: "https:" },
+            { points: 0, category: "url" }
         );
-    } else if (parsed.protocol === "http:") {
+    }
+
+    const httpHopContacted = determineHttpHopContacted(
+        parsed,
+        inspection,
+        inspectionError,
+        hopTelemetry,
+        redirectChain
+    );
+    if (httpHopContacted) {
         addSignal(
             signals,
             "url.http",
             "warning",
-            "The URL uses unencrypted HTTP.",
-            { protocol: parsed.protocol }
+            "At least one unencrypted HTTP hop was contacted during inspection. This weakens transport security posture.",
+            { protocol: "http:", contacted: true },
+            { points: 0, category: "url" }
         );
     }
 
-    if (hostname && net.isIP(hostname) !== 0) {
+    // 3. Public IP literal in initial URL (private IPs are handled as SSRF policy blocks)
+    if (initialHostname && net.isIP(initialHostname) !== 0 && isPublicIp(initialHostname)) {
         addSignal(
             signals,
             "url.ip_host",
             "warning",
-            "The URL uses an IP address instead of a domain name.",
-            { hostname }
+            "The initial URL uses a public IP address instead of a domain name.",
+            { hostname: initialHostname },
+            { points: 10, category: "url" }
         );
     }
 
-    if (
-        hostname &&
-        hostname.toLowerCase().split(".").some(
-            label => label.startsWith("xn--")
-        )
-    ) {
+    // 4. Punycode hostname (deduplicated across chain)
+    const candidateHosts = new Set();
+    if (initialHostname) candidateHosts.add(initialHostname);
+    for (const h of hopTelemetry) {
+        if (h.hostname) candidateHosts.add(h.hostname.toLowerCase());
+    }
+    const punycodeHost = [...candidateHosts].find(h =>
+        h.split(".").some(label => label.startsWith("xn--"))
+    );
+    if (punycodeHost) {
         addSignal(
             signals,
             "url.punycode",
             "warning",
             "The hostname contains a punycode label. Inspect it carefully for possible lookalike characters.",
-            { hostname }
+            { hostname: punycodeHost },
+            { points: 10, category: "url" }
         );
     }
 
-    const chain =
-        inspection?.redirectChain ??
-        inspectionError?.partialInspection?.redirectChain ??
-        [];
+    // 5. Deep subdomain (documented threshold: >= 3 subdomain labels beyond registrable domain)
+    const subdomainDepth = initialHostname ? countSubdomainLabels(initialHostname) : 0;
+    if (subdomainDepth >= DEEP_SUBDOMAIN_THRESHOLD) {
+        addSignal(
+            signals,
+            "url.deep_subdomain",
+            "warning",
+            `The hostname uses ${subdomainDepth} subdomain levels (threshold: ${DEEP_SUBDOMAIN_THRESHOLD}+), which can be used to obscure the true registrable domain.`,
+            {
+                hostname: initialHostname,
+                subdomainDepth,
+                threshold: DEEP_SUBDOMAIN_THRESHOLD
+            },
+            { points: 10, category: "url" }
+        );
+    }
 
-    for (const redirect of chain) {
-        let fromHost;
-        let toHost;
+    // 6. Curated shortener check on initial hostname
+    if (initialHostname && isShortenerHostname(initialHostname)) {
+        addSignal(
+            signals,
+            "url.shortener",
+            "info",
+            "The initial URL uses a known link-shortening service. A shortener alone is not malicious, but conceals the final destination until followed.",
+            { hostname: initialHostname },
+            { points: 5, category: "url" }
+        );
+    }
 
-        try {
-            fromHost = new URL(redirect.from).hostname.toLowerCase();
-            toHost = new URL(redirect.to).hostname.toLowerCase();
-        } catch {
-            continue;
-        }
+    // 7. Redirect classification & scoring
+    const redirectAnalysis = analyzeRedirects({
+        initialUrl: initialUrl || inputUrl,
+        redirectChain,
+        hopTelemetry,
+        inspectionError
+    });
 
-        if (fromHost !== toHost) {
+    for (const rSignal of redirectAnalysis.signals) {
+        signals.push(rSignal);
+    }
+
+    // 8. TLS failure & identity mismatch (only +15 when corroborated by deception evidence)
+    const tlsFailed = hasAnyTlsFailure(inspectionError, hopTelemetry);
+    if (tlsFailed) {
+        const identityMismatch = hasTlsIdentityMismatch(inspectionError, hopTelemetry);
+        const corroboratingIds = new Set([
+            "url.punycode",
+            "url.userinfo",
+            "url.userinfo_spoof",
+            "url.deep_subdomain",
+            "url.ip_host",
+            "redirect.cross_domain",
+            "redirect.domain_to_ip",
+            "redirect.cross_domain_downgrade",
+            "redirect.suspicious_chain"
+        ]);
+        const corroborators = signals
+            .filter(s => corroboratingIds.has(s.id))
+            .map(s => s.id);
+
+        if (identityMismatch && corroborators.length > 0) {
             addSignal(
                 signals,
-                "redirect.cross_host",
-                "warning",
-                "A redirect changes the destination hostname. Cross-host redirects can be legitimate, but the destination should be reviewed.",
+                "tls.identity_mismatch",
+                "high",
+                "TLS certificate identity verification failed and is corroborated by URL or redirect deception indicators.",
                 {
-                    fromHost,
-                    toHost,
-                    statusCode: redirect.statusCode
-                }
+                    causeCode: inspectionError?.causeCode || "ERR_TLS_CERT_ALTNAME_INVALID",
+                    corroboratedBy: corroborators
+                },
+                { points: 15, category: "tls" }
+            );
+        } else {
+            addSignal(
+                signals,
+                "tls.verification_failed",
+                "warning",
+                identityMismatch
+                    ? "TLS certificate hostname verification failed without corroborating deception indicators. This forces WEAK security posture."
+                    : "TLS handshake or certificate verification failed. This forces WEAK security posture.",
+                {
+                    causeCode: inspectionError?.causeCode || "TLS_FAILED",
+                    identityMismatch,
+                    corroborated: false
+                },
+                { points: 0, category: "tls" }
             );
         }
     }
 
-    // This is a high-severity security-policy event, not proof that
-    // the original URL is malicious. The report scorer treats it separately.
-    const blockedUrl = inspectionError?.blockedUrl;
-
-    if (
-        blockedUrl &&
-        inspectionError?.code === "DESTINATION_PROHIBITED"
-    ) {
-        addSignal(
-            signals,
-            "redirect.private_target",
-            "high",
-            "Inspection blocked a redirect to a prohibited destination.",
-            { blockedUrl: safeUrl(blockedUrl) }
-        );
-    }
-
-    if (chain.length > 1) {
-        addSignal(
-            signals,
-            "redirect.multiple",
-            "info",
-            "The URL passed through multiple redirects.",
-            { redirectCount: chain.length }
-        );
-    }
-
+    // 9. HTTP response & failure signals
     if (inspection) {
         addSignal(
             signals,
             "http.status",
             "info",
-            "An HTTP response was received.",
-            { statusCode: inspection.statusCode }
+            `HTTP ${inspection.statusCode} response received.`,
+            { statusCode: inspection.statusCode },
+            { points: 0, category: "http" }
         );
+
+        if (inspection.statusCode >= 300 && inspection.statusCode < 400) {
+            addSignal(
+                signals,
+                "http.unhandled_redirect",
+                "info",
+                `Received an unhandled HTTP ${inspection.statusCode} redirect response (unsupported redirect status or missing Location header).`,
+                { statusCode: inspection.statusCode },
+                { points: 0, category: "http" }
+            );
+        }
 
         if (inspection.contentType) {
             addSignal(
@@ -207,11 +429,12 @@ function analyzeUrl(inputUrl, inspection = null, inspectionError = null) {
                 "http.content_type",
                 "info",
                 "The response declared a content type.",
-                { contentType: inspection.contentType }
+                { contentType: inspection.contentType },
+                { points: 0, category: "http" }
             );
         }
 
-        if (inspection.bodyTruncated) {
+        if (inspection.bodyTruncated || inspection.responseBodyStatus === "truncated") {
             addSignal(
                 signals,
                 "http.body_truncated",
@@ -219,26 +442,22 @@ function analyzeUrl(inputUrl, inspection = null, inspectionError = null) {
                 "Response body reading stopped at the inspection size limit; HTTP status and headers were captured.",
                 {
                     responseBytes: inspection.responseBytes ?? 0,
-                    bodyTruncated: true
-                }
+                    bodyTruncated: true,
+                    responseBodyStatus: inspection.responseBodyStatus || "truncated"
+                },
+                { points: 0, category: "http" }
             );
-        }
-
-        const headers = inspection.securityHeaders;
-
-        if (
-            parsed.protocol === "https:" &&
-            headers &&
-            SECURITY_HEADERS.every(
-                header => headers[header] === false
-            )
-        ) {
+        } else if (inspection.responseBodyStatus === "not_read") {
             addSignal(
                 signals,
-                "http.missing_security_header",
-                "warning",
-                "Several common browser security-hardening headers were absent. This is a configuration observation, not proof of maliciousness.",
-                { absentHeaders: SECURITY_HEADERS }
+                "http.body_not_read",
+                "info",
+                "Response body was not read (empty/header-only status or oversized declared Content-Length); response metadata was captured.",
+                {
+                    statusCode: inspection.statusCode,
+                    responseBodyStatus: "not_read"
+                },
+                { points: 0, category: "http" }
             );
         }
     } else if (inspectionError) {
@@ -256,13 +475,29 @@ function analyzeUrl(inputUrl, inspection = null, inspectionError = null) {
             signals,
             "inspection.failed",
             "info",
-            `The HTTP inspection did not complete (${reason}). This does not by itself indicate maliciousness.`,
-            evidence
+            `The inspection did not complete (${reason}). This does not by itself indicate maliciousness.`,
+            evidence,
+            { points: 0, category: "http" }
         );
     }
 
-    return signals;
+    return {
+        signals,
+        redirectAnalysis,
+        tlsFailed
+    };
 }
 
-export { safeUrl, describeInspectionError };
+function analyzeUrl(inputUrl, inspection = null, inspectionError = null) {
+    return analyzeUrlDetailed(inputUrl, inspection, inspectionError).signals;
+}
+
+export {
+    safeUrl,
+    describeInspectionError,
+    analyzeUrlDetailed,
+    DEEP_SUBDOMAIN_THRESHOLD,
+    detectUserinfoSpoof,
+    countSubdomainLabels
+};
 export default analyzeUrl;

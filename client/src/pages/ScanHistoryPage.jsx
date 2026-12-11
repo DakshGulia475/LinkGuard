@@ -1,25 +1,33 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { Search, Filter, Trash2, ArrowRight, ChevronLeft, ChevronRight, History, Calendar, RefreshCw } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Search, Trash2, ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import { scanApi } from '../api/scanApi.js';
-import RiskBadge from '../components/RiskBadge.jsx';
+import DimensionBadge from '../components/DimensionBadge.jsx';
 import Modal from '../components/Modal.jsx';
 import LoadingState from '../components/LoadingState.jsx';
 import EmptyState from '../components/EmptyState.jsx';
 import ErrorMessage from '../components/ErrorMessage.jsx';
 import { formatDate } from '../utils/formatters.js';
 
-const RISK_LEVEL_OPTIONS = [
-  { value: '', label: 'All Risk Levels' },
-  { value: 'low', label: 'Low Risk' },
-  { value: 'medium', label: 'Medium Risk' },
-  { value: 'high', label: 'High Risk' },
-  { value: 'inconclusive', label: 'Inconclusive' },
+const THREAT_RISK_OPTIONS = [
+  { value: '', label: 'All Threat Levels' },
+  { value: 'LOW', label: 'Threat: LOW' },
+  { value: 'MEDIUM', label: 'Threat: MEDIUM' },
+  { value: 'HIGH', label: 'Threat: HIGH' },
+  { value: 'CRITICAL', label: 'Threat: CRITICAL' },
+  { value: 'UNKNOWN', label: 'Threat: UNKNOWN' },
+];
+
+const POSTURE_OPTIONS = [
+  { value: '', label: 'All Postures' },
+  { value: 'STRONG', label: 'Posture: STRONG' },
+  { value: 'MODERATE', label: 'Posture: MODERATE' },
+  { value: 'WEAK', label: 'Posture: WEAK' },
+  { value: 'NOT_APPLICABLE', label: 'Posture: N/A' },
+  { value: 'UNKNOWN', label: 'Posture: UNKNOWN' },
 ];
 
 export default function ScanHistoryPage() {
-  const navigate = useNavigate();
-
   const [scans, setScans] = useState([]);
   const [pagination, setPagination] = useState({
     page: 1,
@@ -31,14 +39,14 @@ export default function ScanHistoryPage() {
   });
 
   const [page, setPage] = useState(1);
-  const [riskLevel, setRiskLevel] = useState('');
+  const [threatRisk, setThreatRisk] = useState('');
+  const [securityPosture, setSecurityPosture] = useState('');
   const [searchInput, setSearchInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
 
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
 
-  // Delete modal state
   const [targetScanToDelete, setTargetScanToDelete] = useState(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
@@ -50,7 +58,8 @@ export default function ScanHistoryPage() {
       const data = await scanApi.getScans({
         page,
         limit: 10,
-        riskLevel: riskLevel || undefined,
+        threatRisk: threatRisk || undefined,
+        securityPosture: securityPosture || undefined,
         search: searchQuery || undefined,
       });
 
@@ -63,7 +72,7 @@ export default function ScanHistoryPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [page, riskLevel, searchQuery]);
+  }, [page, threatRisk, securityPosture, searchQuery]);
 
   useEffect(() => {
     fetchScans();
@@ -75,11 +84,6 @@ export default function ScanHistoryPage() {
     setSearchQuery(searchInput.trim());
   };
 
-  const handleFilterChange = (e) => {
-    setRiskLevel(e.target.value);
-    setPage(1);
-  };
-
   const handleDeleteConfirm = async () => {
     if (!targetScanToDelete) return;
     setIsDeleting(true);
@@ -87,7 +91,6 @@ export default function ScanHistoryPage() {
     try {
       await scanApi.deleteScan(targetScanToDelete.id);
       setTargetScanToDelete(null);
-      // Refresh scans
       fetchScans();
     } catch (err) {
       setDeleteError(err.message || 'Failed to delete scan record.');
@@ -98,28 +101,19 @@ export default function ScanHistoryPage() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      {/* Header */}
       <div>
         <h1 style={{ fontSize: '1.375rem', fontWeight: 600, marginBottom: '6px' }}>
           Scan History
         </h1>
         <p style={{ fontSize: '0.875rem', color: 'var(--color-text-secondary)' }}>
-          Historical records of all URL security inspections associated with your account.
+          Historical records of URL security inspections across Threat Risk, Security Posture, Confidence, and SSRF Policy.
         </p>
       </div>
 
       {/* Filter and Search Bar */}
       <div className="card" style={{ padding: '16px' }}>
-        <div
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '12px',
-          }}
-          className="history-controls"
-        >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }} className="history-controls">
           <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
-            {/* Search Input Form */}
             <form onSubmit={handleSearchSubmit} style={{ flex: 1, minWidth: '220px', display: 'flex', gap: '6px' }}>
               <div style={{ position: 'relative', width: '100%' }}>
                 <input
@@ -128,11 +122,7 @@ export default function ScanHistoryPage() {
                   onChange={(e) => setSearchInput(e.target.value)}
                   placeholder="Search domain or URL substring..."
                   className="form-input"
-                  style={{
-                    paddingLeft: '36px',
-                    fontSize: '0.875rem',
-                    minHeight: '40px',
-                  }}
+                  style={{ paddingLeft: '36px', fontSize: '0.875rem', minHeight: '40px' }}
                 />
                 <Search
                   size={16}
@@ -154,35 +144,51 @@ export default function ScanHistoryPage() {
               </button>
             </form>
 
-            {/* Risk Level Filter Dropdown */}
-            <div style={{ minWidth: '160px' }}>
+            <div style={{ minWidth: '165px' }}>
               <select
-                value={riskLevel}
-                onChange={handleFilterChange}
+                value={threatRisk}
+                onChange={(e) => { setThreatRisk(e.target.value); setPage(1); }}
                 className="form-select"
                 style={{ minHeight: '40px', fontSize: '0.875rem' }}
-                aria-label="Filter by risk level"
+                aria-label="Filter by threat risk"
               >
-                {RISK_LEVEL_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
+                {THREAT_RISK_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
+            </div>
+
+            <div style={{ minWidth: '165px' }}>
+              <select
+                value={securityPosture}
+                onChange={(e) => { setSecurityPosture(e.target.value); setPage(1); }}
+                className="form-select"
+                style={{ minHeight: '40px', fontSize: '0.875rem' }}
+                aria-label="Filter by security posture"
+              >
+                {POSTURE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
                 ))}
               </select>
             </div>
           </div>
 
-          {(searchQuery || riskLevel) && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.8125rem', color: 'var(--color-text-secondary)' }}>
+          {(searchQuery || threatRisk || securityPosture) && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', fontSize: '0.8125rem', color: 'var(--color-text-secondary)' }}>
               <span>Active filters:</span>
               {searchQuery && (
                 <span className="code-box" style={{ padding: '2px 6px', fontSize: '0.75rem' }}>
-                  Search: "{searchQuery}"
+                  Search: &quot;{searchQuery}&quot;
                 </span>
               )}
-              {riskLevel && (
+              {threatRisk && (
                 <span className="code-box" style={{ padding: '2px 6px', fontSize: '0.75rem' }}>
-                  Risk: {riskLevel}
+                  Threat: {threatRisk}
+                </span>
+              )}
+              {securityPosture && (
+                <span className="code-box" style={{ padding: '2px 6px', fontSize: '0.75rem' }}>
+                  Posture: {securityPosture}
                 </span>
               )}
               <button
@@ -190,7 +196,8 @@ export default function ScanHistoryPage() {
                 onClick={() => {
                   setSearchInput('');
                   setSearchQuery('');
-                  setRiskLevel('');
+                  setThreatRisk('');
+                  setSecurityPosture('');
                   setPage(1);
                 }}
                 className="btn-subtle"
@@ -205,18 +212,17 @@ export default function ScanHistoryPage() {
 
       <ErrorMessage message={error} onRetry={fetchScans} />
 
-      {/* Content Area */}
       {isLoading ? (
         <div className="card" style={{ padding: '40px' }}>
           <LoadingState message="Loading scan records..." minHeight="160px" />
         </div>
       ) : scans.length === 0 ? (
         <EmptyState
-          title={searchQuery || riskLevel ? 'No matching scans found' : 'No scan history recorded'}
+          title={searchQuery || threatRisk || securityPosture ? 'No matching scans found' : 'No scan history recorded'}
           description={
-            searchQuery || riskLevel
-              ? 'Try modifying your search query or risk level filter.'
-              : 'Submit target URLs via the scanner to view reports and risk evaluations here.'
+            searchQuery || threatRisk || securityPosture
+              ? 'Try modifying your search query or dimension filters.'
+              : 'Submit target URLs via the scanner to view reports and four-dimensional risk evaluations here.'
           }
           action={
             <Link to="/scanner" className="btn btn-primary" style={{ padding: '8px 16px' }}>
@@ -232,18 +238,22 @@ export default function ScanHistoryPage() {
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th style={{ width: '130px' }}>Risk Level</th>
+                    <th>Threat</th>
+                    <th>Posture</th>
+                    <th>Confidence</th>
+                    <th>Policy</th>
                     <th>Target URL</th>
                     <th style={{ width: '160px' }}>Inspected At</th>
-                    <th style={{ width: '110px', textAlign: 'right' }}>Actions</th>
+                    <th style={{ width: '100px', textAlign: 'right' }}>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {scans.map((scan) => (
                     <tr key={scan.id}>
-                      <td>
-                        <RiskBadge riskLevel={scan.assessment?.riskLevel} />
-                      </td>
+                      <td><DimensionBadge dimension="threatRisk" value={scan.assessment?.threatRisk} /></td>
+                      <td><DimensionBadge dimension="securityPosture" value={scan.assessment?.securityPosture} /></td>
+                      <td><DimensionBadge dimension="inspectionConfidence" value={scan.assessment?.inspectionConfidence} /></td>
+                      <td><DimensionBadge dimension="policyStatus" value={scan.assessment?.policyStatus} /></td>
                       <td>
                         <Link
                           to={`/scans/${scan.id}`}
@@ -295,18 +305,13 @@ export default function ScanHistoryPage() {
               <div
                 key={scan.id}
                 className="card"
-                style={{
-                  padding: '14px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '8px',
-                }}
+                style={{ padding: '14px', display: 'flex', flexDirection: 'column', gap: '8px' }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                  <RiskBadge riskLevel={scan.assessment?.riskLevel} />
-                  <span style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
-                    {formatDate(scan.createdAt)}
-                  </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                  <DimensionBadge dimension="threatRisk" value={scan.assessment?.threatRisk} showPrefix />
+                  <DimensionBadge dimension="securityPosture" value={scan.assessment?.securityPosture} showPrefix />
+                  <DimensionBadge dimension="inspectionConfidence" value={scan.assessment?.inspectionConfidence} showPrefix />
+                  <DimensionBadge dimension="policyStatus" value={scan.assessment?.policyStatus} showPrefix />
                 </div>
 
                 <div
@@ -321,31 +326,35 @@ export default function ScanHistoryPage() {
                   {scan.url}
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '8px', marginTop: '4px', borderTop: '1px solid var(--color-border-subtle)', paddingTop: '8px' }}>
-                  <button
-                    type="button"
-                    onClick={() => setTargetScanToDelete(scan)}
-                    className="btn btn-subtle"
-                    style={{ padding: '6px 10px', minHeight: '36px', fontSize: '0.75rem', color: 'var(--color-risk-high)' }}
-                  >
-                    <Trash2 size={14} />
-                    <span>Delete</span>
-                  </button>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginTop: '4px', borderTop: '1px solid var(--color-border-subtle)', paddingTop: '8px' }}>
+                  <span style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
+                    {formatDate(scan.createdAt)}
+                  </span>
+                  <div style={{ display: 'flex', gap: '6px' }}>
+                    <button
+                      type="button"
+                      onClick={() => setTargetScanToDelete(scan)}
+                      className="btn btn-subtle"
+                      style={{ padding: '6px 10px', minHeight: '36px', fontSize: '0.75rem', color: 'var(--color-risk-high)' }}
+                    >
+                      <Trash2 size={14} />
+                      <span>Delete</span>
+                    </button>
 
-                  <Link
-                    to={`/scans/${scan.id}`}
-                    className="btn btn-secondary"
-                    style={{ padding: '6px 12px', minHeight: '36px', fontSize: '0.75rem' }}
-                  >
-                    <span>View Report</span>
-                    <ArrowRight size={14} />
-                  </Link>
+                    <Link
+                      to={`/scans/${scan.id}`}
+                      className="btn btn-secondary"
+                      style={{ padding: '6px 12px', minHeight: '36px', fontSize: '0.75rem' }}
+                    >
+                      <span>View Report</span>
+                      <ArrowRight size={14} />
+                    </Link>
+                  </div>
                 </div>
               </div>
             ))}
           </div>
 
-          {/* Pagination Controls */}
           {pagination.totalPages > 1 && (
             <div
               style={{
@@ -392,7 +401,6 @@ export default function ScanHistoryPage() {
         </>
       )}
 
-      {/* Delete Confirmation Modal */}
       <Modal
         isOpen={!!targetScanToDelete}
         onClose={() => !isDeleting && setTargetScanToDelete(null)}
@@ -429,17 +437,6 @@ export default function ScanHistoryPage() {
           </div>
         </div>
       </Modal>
-
-      <style>{`
-        @media (min-width: 768px) {
-          .desktop-table-wrapper { display: block !important; }
-          .mobile-cards-wrapper { display: none !important; }
-        }
-        @media (max-width: 767px) {
-          .desktop-table-wrapper { display: none !important; }
-          .mobile-cards-wrapper { display: flex !important; }
-        }
-      `}</style>
     </div>
   );
 }

@@ -5,6 +5,9 @@ import jwt from "jsonwebtoken";
 
 import { checkUrl } from "../controllers/urlController.js";
 import { getScans, getScanById, deleteScan } from "../controllers/scanController.js";
+import { getMe } from "../controllers/authController.js";
+import authMiddleware from "../middleware/authMiddleware.js";
+import User from "../models/user.js";
 import { stripCredentials } from "../models/scan.js";
 import corsMiddleware from "../middleware/corsMiddleware.js";
 import { errorHandler, notFoundHandler } from "../middleware/errorHandler.js";
@@ -42,15 +45,29 @@ function mockResponse() {
     };
 }
 
-// In-memory Mock Scan Model for isolated testing
+// In-memory Mock Scan Model for isolated testing (supports V2 and malformed-record testing)
+function v2Assessment(overrides = {}) {
+    return {
+        threatRisk: "LOW",
+        securityPosture: "STRONG",
+        inspectionConfidence: "HIGH",
+        policyStatus: "ALLOWED",
+        threatScore: 0,
+        summary: "V2 assessment",
+        reasons: [],
+        ...overrides
+    };
+}
+
 function createMockScanModel(initialData = []) {
     let idCounter = 1;
     const store = initialData.map((d) => ({
         _id: d._id || `507f1f77bcf86cd79943901${idCounter++}`,
+        schemaVersion: d.schemaVersion !== undefined ? d.schemaVersion : 2,
         userId: d.userId,
         url: d.url,
-        assessment: d.assessment,
-        signals: d.signals || { url: [], redirects: [], http: [] },
+        assessment: d.assessment || v2Assessment(),
+        signals: d.signals || { url: [], redirects: [], tls: [], http: [] },
         inspection: d.inspection || {
             originalUrl: d.url,
             finalUrl: d.url,
@@ -63,22 +80,37 @@ function createMockScanModel(initialData = []) {
         updatedAt: d.updatedAt || new Date()
     }));
 
+    function matchesCondition(actual, cond) {
+        if (cond && typeof cond === "object" && !Array.isArray(cond)) {
+            if (Array.isArray(cond.$in)) {
+                return cond.$in.includes(actual);
+            }
+            if (cond.$regex) {
+                const re = new RegExp(cond.$regex, cond.$options || "");
+                return re.test(actual);
+            }
+        }
+        return actual === cond;
+    }
+
     function matches(doc, filter) {
         if (filter.userId && doc.userId !== filter.userId) return false;
         if (filter._id && doc._id.toString() !== filter._id.toString()) return false;
-        if (
-            filter["assessment.riskLevel"] &&
-            doc.assessment?.riskLevel !== filter["assessment.riskLevel"]
-        ) {
+        if (filter.schemaVersion !== undefined && doc.schemaVersion !== filter.schemaVersion) return false;
+        if (filter["assessment.threatRisk"] && !matchesCondition(doc.assessment?.threatRisk, filter["assessment.threatRisk"])) {
             return false;
         }
-        if (filter.url) {
-            if (filter.url.$regex) {
-                const re = new RegExp(filter.url.$regex, filter.url.$options || "");
-                if (!re.test(doc.url)) return false;
-            } else if (doc.url !== filter.url) {
-                return false;
-            }
+        if (filter["assessment.securityPosture"] && !matchesCondition(doc.assessment?.securityPosture, filter["assessment.securityPosture"])) {
+            return false;
+        }
+        if (filter["assessment.inspectionConfidence"] && !matchesCondition(doc.assessment?.inspectionConfidence, filter["assessment.inspectionConfidence"])) {
+            return false;
+        }
+        if (filter["assessment.policyStatus"] && !matchesCondition(doc.assessment?.policyStatus, filter["assessment.policyStatus"])) {
+            return false;
+        }
+        if (filter.url && !matchesCondition(doc.url, filter.url)) {
+            return false;
         }
         return true;
     }
@@ -190,8 +222,9 @@ describe("Phase 1: Backend Completion and Scan Persistence", () => {
 
         assert.equal(res.statusCode, 200);
         assert.ok(res.body.id);
+        assert.equal(res.body.schemaVersion, 2);
         assert.equal(res.body.url, "https://example.com/");
-        assert.equal(res.body.assessment.riskLevel, "low");
+        assert.equal(res.body.assessment.threatRisk, "LOW");
         assert.equal(mockScan._store.length, 1);
         assert.equal(mockScan._store[0].userId, userA);
         assert.equal(mockScan._store[0].url, "https://example.com/");
@@ -248,13 +281,13 @@ describe("Phase 1: Backend Completion and Scan Persistence", () => {
                 _id: scanBId,
                 userId: userB,
                 url: "https://user-b-site.com",
-                assessment: { riskLevel: "high", status: "completed", summary: "High risk", reasons: [] }
+                assessment: v2Assessment({ threatRisk: "HIGH", threatScore: 60, summary: "High risk" })
             },
             {
                 _id: "507f1f77bcf86cd799439098",
                 userId: userA,
                 url: "https://user-a-site.com",
-                assessment: { riskLevel: "low", status: "completed", summary: "Low risk", reasons: [] }
+                assessment: v2Assessment({ threatRisk: "LOW", threatScore: 0, summary: "Low risk" })
             }
         ]);
 
@@ -284,7 +317,7 @@ describe("Phase 1: Backend Completion and Scan Persistence", () => {
                 _id: scanBId,
                 userId: userB,
                 url: "https://user-b-site.com",
-                assessment: { riskLevel: "medium", status: "completed", summary: "Warning", reasons: [] }
+                assessment: v2Assessment({ threatRisk: "MEDIUM", threatScore: 30, summary: "Warning" })
             }
         ]);
 
@@ -320,7 +353,7 @@ describe("Phase 1: Backend Completion and Scan Persistence", () => {
                 _id: `507f1f77bcf86cd7994390${i < 10 ? "0" + i : i}`,
                 userId: userA,
                 url: `https://site-${i}.com`,
-                assessment: { riskLevel: "low", status: "completed", summary: "Safe", reasons: [] },
+                assessment: v2Assessment({ summary: "Low indicators" }),
                 createdAt: new Date(2026, 0, i)
             });
         }
@@ -347,28 +380,28 @@ describe("Phase 1: Backend Completion and Scan Persistence", () => {
         assert.equal(page3Res.body.pagination.hasPrevPage, true);
     });
 
-    // 7. Risk filtering
-    test("7. Risk level filtering returns only scans matching the requested riskLevel", async () => {
+    // 7. V2 ThreatRisk filtering
+    test("7. ThreatRisk filtering returns only scans matching the requested threatRisk", async () => {
         const mockScan = createMockScanModel([
             {
                 userId: userA,
                 url: "https://high-risk.com",
-                assessment: { riskLevel: "high", status: "completed", summary: "High", reasons: [] }
+                assessment: v2Assessment({ threatRisk: "HIGH", threatScore: 60, summary: "High" })
             },
             {
                 userId: userA,
                 url: "https://low-risk.com",
-                assessment: { riskLevel: "low", status: "completed", summary: "Low", reasons: [] }
+                assessment: v2Assessment({ threatRisk: "LOW", threatScore: 0, summary: "Low" })
             },
             {
                 userId: userA,
                 url: "https://med-risk.com",
-                assessment: { riskLevel: "medium", status: "completed", summary: "Med", reasons: [] }
+                assessment: v2Assessment({ threatRisk: "MEDIUM", threatScore: 30, summary: "Med" })
             }
         ]);
 
         const res = mockResponse();
-        await getScans({ user: { id: userA }, query: { riskLevel: "high" } }, res, { Scan: mockScan });
+        await getScans({ user: { id: userA }, query: { threatRisk: "HIGH" } }, res, { Scan: mockScan });
         assert.equal(res.statusCode, 200);
         assert.equal(res.body.scans.length, 1);
         assert.equal(res.body.scans[0].url, "https://high-risk.com");
@@ -380,12 +413,12 @@ describe("Phase 1: Backend Completion and Scan Persistence", () => {
             {
                 userId: userA,
                 url: "https://alpha.example.com/test?query=1",
-                assessment: { riskLevel: "low", status: "completed", summary: "Safe", reasons: [] }
+                assessment: v2Assessment({ summary: "Low" })
             },
             {
                 userId: userA,
                 url: "https://beta.other.org/app",
-                assessment: { riskLevel: "low", status: "completed", summary: "Safe", reasons: [] }
+                assessment: v2Assessment({ summary: "Low" })
             }
         ]);
 
@@ -428,7 +461,7 @@ describe("Phase 1: Backend Completion and Scan Persistence", () => {
     });
 
     // 10. Invalid query parameters
-    test("10. Invalid query parameters (page, limit, riskLevel, search length) are rejected with 400", async () => {
+    test("10. Invalid query parameters (page, limit, threatRisk, search length) are rejected with 400", async () => {
         const mockScan = createMockScanModel();
 
         // Invalid page
@@ -443,11 +476,11 @@ describe("Phase 1: Backend Completion and Scan Persistence", () => {
         assert.equal(lRes.statusCode, 400);
         assert.match(lRes.body.message, /Invalid limit parameter/);
 
-        // Invalid riskLevel
+        // Invalid threatRisk
         const rRes = mockResponse();
-        await getScans({ user: { id: userA }, query: { riskLevel: "catastrophic" } }, rRes, { Scan: mockScan });
+        await getScans({ user: { id: userA }, query: { threatRisk: "catastrophic" } }, rRes, { Scan: mockScan });
         assert.equal(rRes.statusCode, 400);
-        assert.match(rRes.body.message, /Invalid riskLevel filter/);
+        assert.match(rRes.body.message, /Invalid threatRisk filter/);
 
         // Search exceeds 200 characters
         const sRes = mockResponse();
@@ -708,6 +741,54 @@ describe("Phase 1: Backend Completion and Scan Persistence", () => {
             assert.match(notFoundData.message, /Route not found/);
         } finally {
             await new Promise((resolve) => server.close(resolve));
+        }
+    });
+
+    // Auth & Token Security Tests
+    test("Auth: authMiddleware validates JWT bearer tokens and rejects missing/invalid tokens", () => {
+        const prevSecret = process.env.JWT_SECRET;
+        process.env.JWT_SECRET = "test-secret-for-auth-middleware";
+
+        try {
+            const missingRes = mockResponse();
+            let nextCalled = false;
+            authMiddleware({ headers: {} }, missingRes, () => { nextCalled = true; });
+            assert.equal(missingRes.statusCode, 401);
+            assert.equal(nextCalled, false);
+
+            const invalidRes = mockResponse();
+            authMiddleware({ headers: { authorization: "Bearer bad.token.here" } }, invalidRes, () => { nextCalled = true; });
+            assert.equal(invalidRes.statusCode, 401);
+            assert.equal(nextCalled, false);
+
+            const signed = jwt.sign({ userId: "507f191e810c19729de860ea" }, process.env.JWT_SECRET, { expiresIn: "1h" });
+            const okRes = mockResponse();
+            const okReq = { headers: { authorization: `Bearer ${signed}` } };
+            authMiddleware(okReq, okRes, () => { nextCalled = true; });
+            assert.equal(nextCalled, true);
+            assert.equal(okReq.user.id, "507f191e810c19729de860ea");
+        } finally {
+            process.env.JWT_SECRET = prevSecret;
+        }
+    });
+
+    test("Auth: getMe returns user email without exposing token or passwordHash", async () => {
+        const origFindById = User.findById;
+        User.findById = async (id) => ({
+            _id: id,
+            email: "tester@example.com",
+            passwordHash: "$2b$12$hidden"
+        });
+
+        try {
+            const res = mockResponse();
+            await getMe({ user: { id: "507f191e810c19729de860ea" } }, res);
+            assert.equal(res.statusCode, 200);
+            assert.equal(res.body.user.email, "tester@example.com");
+            assert.equal(res.body.token, undefined);
+            assert.equal(res.body.user.passwordHash, undefined);
+        } finally {
+            User.findById = origFindById;
         }
     });
 });

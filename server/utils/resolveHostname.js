@@ -1,7 +1,6 @@
-
 import net from "node:net";
 import isPublicIp from "./isPublicIp.js";
-import validateHostname from "./validateHostname.js";
+import { classifyHostname } from "./validateHostname.js";
 
 const DOH_ENDPOINT = "https://cloudflare-dns.com/dns-query";
 const DNS_TIMEOUT_MS = 3000;
@@ -129,8 +128,18 @@ async function resolveHostname(hostname, { signal } = {}) {
         return [normalizedHostname];
     }
 
-    if (!validateHostname(normalizedHostname)) {
-        throw makeError("Invalid or prohibited hostname", "HOSTNAME_INVALID");
+    const hostClassification = classifyHostname(normalizedHostname);
+    if (!hostClassification.valid) {
+        if (hostClassification.category === "prohibited_internal") {
+            throw makeError(
+                hostClassification.reason || "Prohibited internal hostname",
+                "DESTINATION_PROHIBITED"
+            );
+        }
+        throw makeError(
+            hostClassification.reason || "Invalid hostname",
+            "HOSTNAME_INVALID"
+        );
     }
 
     const [ipv4Addresses, ipv6Addresses] = await Promise.all([

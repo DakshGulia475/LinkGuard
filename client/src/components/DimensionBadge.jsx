@@ -1,13 +1,24 @@
 import React from 'react';
-import { getRiskLevelMeta } from '../utils/formatters.js';
+import {
+  getThreatRiskMeta,
+  getSecurityPostureMeta,
+  getConfidenceMeta,
+  getPolicyStatusMeta,
+} from '../utils/formatters.js';
 
-export default function RiskBadge({ riskLevel, size = 'md' }) {
-  const meta = getRiskLevelMeta(riskLevel);
+export default function DimensionBadge({ dimension, value, showPrefix = false, size = 'md' }) {
+  let meta;
+  if (dimension === 'threatRisk') meta = getThreatRiskMeta(value);
+  else if (dimension === 'securityPosture') meta = getSecurityPostureMeta(value);
+  else if (dimension === 'inspectionConfidence') meta = getConfidenceMeta(value);
+  else if (dimension === 'policyStatus') meta = getPolicyStatusMeta(value);
+  else meta = getThreatRiskMeta(value);
+
   const isLarge = size === 'lg';
+  const text = showPrefix ? meta.display : meta.label;
 
   return (
     <span
-      className={`risk-badge risk-badge-${(riskLevel || 'inconclusive').toLowerCase()} ${isLarge ? 'risk-badge-lg' : ''}`}
       style={{
         display: 'inline-flex',
         alignItems: 'center',
@@ -23,8 +34,9 @@ export default function RiskBadge({ riskLevel, size = 'md' }) {
         textTransform: 'uppercase',
         fontFamily: 'var(--font-sans)',
         lineHeight: 1.2,
+        whiteSpace: 'nowrap',
       }}
-      aria-label={`Risk level: ${meta.label}`}
+      aria-label={`${dimension}: ${meta.label}`}
     >
       <span
         style={{
@@ -36,7 +48,7 @@ export default function RiskBadge({ riskLevel, size = 'md' }) {
         }}
         aria-hidden="true"
       />
-      {meta.label}
+      {text}
     </span>
   );
 }

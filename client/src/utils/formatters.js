@@ -63,6 +63,7 @@ export function getHttpStatusText(status) {
     200: 'OK',
     201: 'Created',
     204: 'No Content',
+    300: 'Multiple Choices',
     301: 'Moved Permanently',
     302: 'Found (Temporary Redirect)',
     303: 'See Other',
@@ -74,6 +75,7 @@ export function getHttpStatusText(status) {
     403: 'Forbidden',
     404: 'Not Found',
     408: 'Request Timeout',
+    410: 'Gone',
     429: 'Too Many Requests',
     500: 'Internal Server Error',
     502: 'Bad Gateway',
@@ -84,48 +86,199 @@ export function getHttpStatusText(status) {
 }
 
 /**
- * Standardized risk level metadata.
+ * V2 Dimension 1: Threat Risk metadata.
  */
-export function getRiskLevelMeta(riskLevel) {
-  switch ((riskLevel || '').toLowerCase()) {
-    case 'low':
+export function getThreatRiskMeta(threatRisk) {
+  switch ((threatRisk || 'UNKNOWN').toUpperCase()) {
+    case 'LOW':
       return {
-        label: 'Low Risk',
-        className: 'risk-badge-low',
+        label: 'LOW',
+        display: 'Threat: LOW',
         color: 'var(--color-risk-low)',
         bg: 'var(--color-risk-low-bg)',
         border: 'var(--color-risk-low-border)',
-        description: 'No severe risk or abnormal indicators detected in rule evaluation.',
+        description: 'Heuristic threat score is 0–24 with HIGH confidence and ALLOWED policy. LOW does not mean guaranteed safe.',
       };
-    case 'medium':
+    case 'MEDIUM':
       return {
-        label: 'Medium Risk',
-        className: 'risk-badge-medium',
+        label: 'MEDIUM',
+        display: 'Threat: MEDIUM',
         color: 'var(--color-risk-medium)',
         bg: 'var(--color-risk-medium-bg)',
         border: 'var(--color-risk-medium-border)',
-        description: 'Suspicious indicators, atypical redirects, or missing security safeguards.',
+        description: 'Heuristic threat score is 25–49. Suspicious URL or redirect indicators were observed.',
       };
-    case 'high':
+    case 'HIGH':
       return {
-        label: 'High Risk',
-        className: 'risk-badge-high',
+        label: 'HIGH',
+        display: 'Threat: HIGH',
         color: 'var(--color-risk-high)',
         bg: 'var(--color-risk-high-bg)',
         border: 'var(--color-risk-high-border)',
-        description: 'High-concern indicators or dangerous private address redirection detected.',
+        description: 'Heuristic threat score is 50–79. Multiple high-concern indicators were observed.',
       };
-    case 'inconclusive':
+    case 'CRITICAL':
+      return {
+        label: 'CRITICAL',
+        display: 'Threat: CRITICAL',
+        color: 'var(--color-risk-critical)',
+        bg: 'var(--color-risk-critical-bg)',
+        border: 'var(--color-risk-critical-border)',
+        description: 'Heuristic threat score is 80–100. Severe deception or redirect indicators were observed.',
+      };
+    case 'UNKNOWN':
     default:
       return {
-        label: 'Inconclusive',
-        className: 'risk-badge-inconclusive',
+        label: 'UNKNOWN',
+        display: 'Threat: UNKNOWN',
         color: 'var(--color-risk-inconclusive)',
         bg: 'var(--color-risk-inconclusive-bg)',
         border: 'var(--color-risk-inconclusive-border)',
-        description: 'Inspection could not complete due to network errors, timeout, or unreachable target.',
+        description: 'Inspection did not reach HIGH confidence under ALLOWED policy. Inconclusive results must never be presented as safe.',
       };
   }
+}
+
+/**
+ * V2 Dimension 2: Security Posture metadata.
+ */
+export function getSecurityPostureMeta(posture) {
+  switch ((posture || 'UNKNOWN').toUpperCase()) {
+    case 'STRONG':
+      return {
+        label: 'STRONG',
+        display: 'Posture: STRONG',
+        color: 'var(--color-risk-low)',
+        bg: 'var(--color-risk-low-bg)',
+        border: 'var(--color-risk-low-border)',
+        description: 'HTTPS HTML document scored 85–100 across transport and security headers. Strong security does not guarantee the site is benign.',
+      };
+    case 'MODERATE':
+      return {
+        label: 'MODERATE',
+        display: 'Posture: MODERATE',
+        color: 'var(--color-risk-medium)',
+        bg: 'var(--color-risk-medium-bg)',
+        border: 'var(--color-risk-medium-border)',
+        description: 'HTTPS HTML document scored 55–84; one or more hardening headers are missing.',
+      };
+    case 'WEAK':
+      return {
+        label: 'WEAK',
+        display: 'Posture: WEAK',
+        color: 'var(--color-risk-high)',
+        bg: 'var(--color-risk-high-bg)',
+        border: 'var(--color-risk-high-border)',
+        description: 'Unencrypted HTTP contact, HTTPS-to-HTTP downgrade, TLS failure, or HTML header score below 55.',
+      };
+    case 'NOT_APPLICABLE':
+      return {
+        label: 'NOT APPLICABLE',
+        display: 'Posture: N/A',
+        color: 'var(--color-risk-inconclusive)',
+        bg: 'var(--color-risk-inconclusive-bg)',
+        border: 'var(--color-risk-inconclusive-border)',
+        description: 'Document security-header posture does not apply to non-HTML APIs, binary payloads, 204/304, or 404/410/5xx/unhandled 3xx responses.',
+      };
+    case 'UNKNOWN':
+    default:
+      return {
+        label: 'UNKNOWN',
+        display: 'Posture: UNKNOWN',
+        color: 'var(--color-risk-inconclusive)',
+        bg: 'var(--color-risk-inconclusive-bg)',
+        border: 'var(--color-risk-inconclusive-border)',
+        description: 'Security posture could not be determined due to no destination contact, mid-chain termination, or 401/403/429 access restriction.',
+      };
+  }
+}
+
+/**
+ * V2 Dimension 3: Inspection Confidence metadata.
+ */
+export function getConfidenceMeta(confidence) {
+  switch ((confidence || 'NONE').toUpperCase()) {
+    case 'HIGH':
+      return {
+        label: 'HIGH',
+        display: 'Confidence: HIGH',
+        color: 'var(--color-risk-low)',
+        bg: 'var(--color-risk-low-bg)',
+        border: 'var(--color-risk-low-border)',
+      };
+    case 'LIMITED':
+      return {
+        label: 'LIMITED',
+        display: 'Confidence: LIMITED',
+        color: 'var(--color-risk-medium)',
+        bg: 'var(--color-risk-medium-bg)',
+        border: 'var(--color-risk-medium-border)',
+      };
+    case 'NONE':
+    default:
+      return {
+        label: 'NONE',
+        display: 'Confidence: NONE',
+        color: 'var(--color-risk-inconclusive)',
+        bg: 'var(--color-risk-inconclusive-bg)',
+        border: 'var(--color-risk-inconclusive-border)',
+      };
+  }
+}
+
+/**
+ * V2 Dimension 4: SSRF / Input Policy metadata.
+ */
+export function getPolicyStatusMeta(policyStatus) {
+  switch ((policyStatus || 'ALLOWED').toUpperCase()) {
+    case 'ALLOWED':
+      return {
+        label: 'ALLOWED',
+        display: 'Policy: ALLOWED',
+        color: 'var(--color-risk-low)',
+        bg: 'var(--color-risk-low-bg)',
+        border: 'var(--color-risk-low-border)',
+      };
+    case 'BLOCKED_SSRF':
+      return {
+        label: 'BLOCKED SSRF',
+        display: 'Policy: BLOCKED SSRF',
+        color: 'var(--color-risk-high)',
+        bg: 'var(--color-risk-high-bg)',
+        border: 'var(--color-risk-high-border)',
+      };
+    case 'REJECTED_INPUT':
+    default:
+      return {
+        label: 'REJECTED INPUT',
+        display: 'Policy: REJECTED INPUT',
+        color: 'var(--color-risk-medium)',
+        bg: 'var(--color-risk-medium-bg)',
+        border: 'var(--color-risk-medium-border)',
+      };
+  }
+}
+
+export function formatTransitionType(type) {
+  const map = {
+    same_domain: 'Same Registrable Domain',
+    cross_domain: 'Cross-Domain',
+    domain_to_ip: 'Domain → Public IP',
+    ip_to_domain: 'Public IP → Domain',
+    same_public_ip: 'Same Public IP',
+    different_public_ip: 'Different Public IP',
+    prohibited_destination: 'Prohibited / Private Target (SSRF Blocked)',
+  };
+  return map[type] || type || 'Redirect';
+}
+
+export function formatBodyStatus(status) {
+  const map = {
+    full: 'Full body read (within 64 KB limit)',
+    truncated: 'Truncated at 64 KB limit (metadata intact)',
+    not_read: 'Body not read (metadata only / empty status)',
+  };
+  return map[status] || status || 'Unknown';
 }
 
 /**

@@ -1,6 +1,14 @@
 import Scan from "../models/scan.js";
+import {
+    isValidV2Scan,
+    formatV2ScanSummary,
+    formatV2ScanResponse
+} from "../utils/validateV2Scan.js";
 
-const ALLOWED_RISK_LEVELS = ["low", "medium", "high", "inconclusive"];
+const ALLOWED_THREAT_RISKS = ["LOW", "MEDIUM", "HIGH", "CRITICAL", "UNKNOWN"];
+const ALLOWED_SECURITY_POSTURES = ["STRONG", "MODERATE", "WEAK", "NOT_APPLICABLE", "UNKNOWN"];
+const ALLOWED_CONFIDENCES = ["HIGH", "LIMITED", "NONE"];
+const ALLOWED_POLICY_STATUSES = ["ALLOWED", "BLOCKED_SSRF", "REJECTED_INPUT"];
 const OBJECT_ID_REGEX = /^[0-9a-fA-F]{24}$/;
 
 function escapeRegex(string) {
@@ -39,17 +47,56 @@ async function getScans(req, res, dependencies = {}) {
         limit = parsedLimit;
     }
 
-    let riskLevel = null;
-    if (req.query.riskLevel !== undefined) {
+    let threatRisk = null;
+    if (req.query.threatRisk !== undefined) {
         if (
-            typeof req.query.riskLevel !== "string" ||
-            !ALLOWED_RISK_LEVELS.includes(req.query.riskLevel.toLowerCase())
+            typeof req.query.threatRisk !== "string" ||
+            !ALLOWED_THREAT_RISKS.includes(req.query.threatRisk.toUpperCase())
         ) {
             return res.status(400).json({
-                message: `Invalid riskLevel filter. Allowed values: ${ALLOWED_RISK_LEVELS.join(", ")}`
+                message: `Invalid threatRisk filter. Allowed values: ${ALLOWED_THREAT_RISKS.join(", ")}`
             });
         }
-        riskLevel = req.query.riskLevel.toLowerCase();
+        threatRisk = req.query.threatRisk.toUpperCase();
+    }
+
+    let securityPosture = null;
+    if (req.query.securityPosture !== undefined) {
+        if (
+            typeof req.query.securityPosture !== "string" ||
+            !ALLOWED_SECURITY_POSTURES.includes(req.query.securityPosture.toUpperCase())
+        ) {
+            return res.status(400).json({
+                message: `Invalid securityPosture filter. Allowed values: ${ALLOWED_SECURITY_POSTURES.join(", ")}`
+            });
+        }
+        securityPosture = req.query.securityPosture.toUpperCase();
+    }
+
+    let inspectionConfidence = null;
+    if (req.query.inspectionConfidence !== undefined) {
+        if (
+            typeof req.query.inspectionConfidence !== "string" ||
+            !ALLOWED_CONFIDENCES.includes(req.query.inspectionConfidence.toUpperCase())
+        ) {
+            return res.status(400).json({
+                message: `Invalid inspectionConfidence filter. Allowed values: ${ALLOWED_CONFIDENCES.join(", ")}`
+            });
+        }
+        inspectionConfidence = req.query.inspectionConfidence.toUpperCase();
+    }
+
+    let policyStatus = null;
+    if (req.query.policyStatus !== undefined) {
+        if (
+            typeof req.query.policyStatus !== "string" ||
+            !ALLOWED_POLICY_STATUSES.includes(req.query.policyStatus.toUpperCase())
+        ) {
+            return res.status(400).json({
+                message: `Invalid policyStatus filter. Allowed values: ${ALLOWED_POLICY_STATUSES.join(", ")}`
+            });
+        }
+        policyStatus = req.query.policyStatus.toUpperCase();
     }
 
     let search = null;
@@ -70,11 +117,15 @@ async function getScans(req, res, dependencies = {}) {
         }
     }
 
-    const filter = { userId };
-
-    if (riskLevel) {
-        filter["assessment.riskLevel"] = riskLevel;
-    }
+    // Enforce V2-only records at query level so legacy V1 documents are never returned or adapted
+    const filter = {
+        userId,
+        schemaVersion: 2,
+        "assessment.threatRisk": threatRisk || { $in: ALLOWED_THREAT_RISKS },
+        "assessment.securityPosture": securityPosture || { $in: ALLOWED_SECURITY_POSTURES },
+        "assessment.inspectionConfidence": inspectionConfidence || { $in: ALLOWED_CONFIDENCES },
+        "assessment.policyStatus": policyStatus || { $in: ALLOWED_POLICY_STATUSES }
+    };
 
     if (search) {
         filter.url = { $regex: escapeRegex(search), $options: "i" };
@@ -86,7 +137,7 @@ async function getScans(req, res, dependencies = {}) {
         const [total, docs] = await Promise.all([
             ScanModel.countDocuments(filter),
             ScanModel.find(filter)
-                .select("_id url assessment createdAt updatedAt")
+                .select("_id schemaVersion url assessment reputation createdAt updatedAt")
                 .sort({ createdAt: -1 })
                 .skip(skip)
                 .limit(limit)
@@ -94,14 +145,7 @@ async function getScans(req, res, dependencies = {}) {
         ]);
 
         const totalPages = Math.ceil(total / limit) || (total === 0 ? 0 : 1);
-
-        const scans = docs.map((doc) => ({
-            id: doc._id.toString(),
-            url: doc.url,
-            assessment: doc.assessment,
-            createdAt: doc.createdAt,
-            updatedAt: doc.updatedAt
-        }));
+        const scans = docs.filter(isValidV2Scan).map(formatV2ScanSummary);
 
         return res.status(200).json({
             scans,
@@ -148,17 +192,13 @@ async function getScanById(req, res, dependencies = {}) {
             });
         }
 
-        return res.status(200).json({
-            id: scan._id.toString(),
-            url: scan.url,
-            assessment: scan.assessment,
-            signals: scan.signals,
-            inspection: scan.inspection,
-            reputation: scan.reputation,
-            limitations: scan.limitations,
-            createdAt: scan.createdAt,
-            updatedAt: scan.updatedAt
-        });
+        if (!isValidV2Scan(scan)) {
+            return res.status(422).json({
+                message: "Scan record does not satisfy the Risk Classification V2 schema"
+            });
+        }
+
+        return res.status(200).json(formatV2ScanResponse(scan));
     } catch (error) {
         console.error("Error retrieving scan by ID:", error.message);
         return res.status(500).json({

@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Search, ArrowRight, ShieldCheck, AlertTriangle, AlertCircle, HelpCircle, History, ExternalLink } from 'lucide-react';
+import { Search, ArrowRight, ShieldCheck, AlertTriangle, AlertCircle, ShieldAlert, History, Lock } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth.js';
 import { scanApi } from '../api/scanApi.js';
-import RiskBadge from '../components/RiskBadge.jsx';
+import DimensionBadge from '../components/DimensionBadge.jsx';
+import RejectedInputCard from '../components/RejectedInputCard.jsx';
 import LoadingState from '../components/LoadingState.jsx';
 import EmptyState from '../components/EmptyState.jsx';
 import ErrorMessage from '../components/ErrorMessage.jsx';
@@ -15,6 +16,7 @@ export default function DashboardPage() {
 
   const [scanUrl, setScanUrl] = useState('');
   const [urlError, setUrlError] = useState('');
+  const [rejectedReport, setRejectedReport] = useState(null);
   const [isScanning, setIsScanning] = useState(false);
 
   const [scans, setScans] = useState([]);
@@ -26,32 +28,34 @@ export default function DashboardPage() {
     setIsLoadingHistory(true);
     setHistoryError('');
     try {
-      // Fetch up to 100 scans to calculate real statistics and show recent 5
       const data = await scanApi.getScans({ page: 1, limit: 100 });
       const scanList = data.scans || [];
       setScans(scanList.slice(0, 5));
 
-      // Calculate real stats from user data
       const total = data.pagination?.total || scanList.length;
       let low = 0;
       let medium = 0;
-      let high = 0;
-      let inconclusive = 0;
+      let highOrCritical = 0;
+      let weakPosture = 0;
+      let blockedSsrf = 0;
 
       scanList.forEach((s) => {
-        const lvl = s.assessment?.riskLevel?.toLowerCase();
-        if (lvl === 'low') low++;
-        else if (lvl === 'medium') medium++;
-        else if (lvl === 'high') high++;
-        else inconclusive++;
+        const threat = (s.assessment?.threatRisk || '').toUpperCase();
+        if (threat === 'LOW') low++;
+        else if (threat === 'MEDIUM') medium++;
+        else if (threat === 'HIGH' || threat === 'CRITICAL') highOrCritical++;
+
+        if ((s.assessment?.securityPosture || '').toUpperCase() === 'WEAK') weakPosture++;
+        if ((s.assessment?.policyStatus || '').toUpperCase() === 'BLOCKED_SSRF') blockedSsrf++;
       });
 
       setStats({
         total,
         low,
         medium,
-        high,
-        inconclusive,
+        highOrCritical,
+        weakPosture,
+        blockedSsrf,
       });
     } catch (err) {
       setHistoryError(err.message || 'Failed to retrieve scan history.');
@@ -67,15 +71,11 @@ export default function DashboardPage() {
   const handleScanSubmit = async (e) => {
     e.preventDefault();
     setUrlError('');
+    setRejectedReport(null);
 
     const trimmed = scanUrl.trim();
     if (!trimmed) {
       setUrlError('Please enter a URL to inspect.');
-      return;
-    }
-
-    if (!/^https?:\/\//i.test(trimmed)) {
-      setUrlError('URL must start with http:// or https://');
       return;
     }
 
@@ -88,7 +88,11 @@ export default function DashboardPage() {
         throw new Error('Report generated without an ID.');
       }
     } catch (err) {
-      setUrlError(err.message || 'Inspection failed. Please verify the URL.');
+      if (err.data?.assessment?.policyStatus === 'REJECTED_INPUT') {
+        setRejectedReport(err.data);
+      } else {
+        setUrlError(err.message || 'Inspection failed. Please verify the URL.');
+      }
     } finally {
       setIsScanning(false);
     }
@@ -112,19 +116,20 @@ export default function DashboardPage() {
           Inspect Target URL
         </h2>
         <p style={{ fontSize: '0.8125rem', color: 'var(--color-text-secondary)', marginBottom: '16px' }}>
-          Execute safe SSRF-protected DNS resolution, trace redirects, and audit security headers.
+          Execute SSRF-protected DNS resolution, per-hop redirect classification, and four-dimensional risk evaluation (reputation not checked).
         </p>
 
-        <form onSubmit={handleScanSubmit}>
+        <form onSubmit={handleScanSubmit} noValidate>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }} className="scanner-input-group">
               <div style={{ position: 'relative', width: '100%' }}>
                 <input
-                  type="url"
+                  type="text"
                   value={scanUrl}
                   onChange={(e) => {
                     setScanUrl(e.target.value);
                     if (urlError) setUrlError('');
+                    if (rejectedReport) setRejectedReport(null);
                   }}
                   placeholder="https://example.com/login"
                   aria-label="URL to inspect"
@@ -165,14 +170,15 @@ export default function DashboardPage() {
             </div>
 
             {urlError && <ErrorMessage message={urlError} onDismiss={() => setUrlError('')} />}
+            {rejectedReport && <RejectedInputCard report={rejectedReport} />}
           </div>
         </form>
       </div>
 
-      {/* Real Statistics from History */}
+      {/* V2 Statistics from History */}
       <div>
         <h2 style={{ fontSize: '0.9375rem', fontWeight: 600, color: 'var(--color-text-secondary)', marginBottom: '12px', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
-          Historical Metrics
+          Risk Classification V2 Metrics
         </h2>
 
         {isLoadingHistory ? (
@@ -185,7 +191,7 @@ export default function DashboardPage() {
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
               gap: '12px',
             }}
           >
@@ -200,7 +206,7 @@ export default function DashboardPage() {
 
             <div className="card" style={{ padding: '16px' }}>
               <div style={{ fontSize: '0.75rem', color: 'var(--color-risk-low)', textTransform: 'uppercase', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                <ShieldCheck size={14} /> Low Risk
+                <ShieldCheck size={14} /> Low Threat
               </div>
               <div style={{ fontSize: '1.5rem', fontWeight: 700, marginTop: '4px', color: 'var(--color-risk-low)' }}>
                 {stats?.low ?? 0}
@@ -209,7 +215,7 @@ export default function DashboardPage() {
 
             <div className="card" style={{ padding: '16px' }}>
               <div style={{ fontSize: '0.75rem', color: 'var(--color-risk-medium)', textTransform: 'uppercase', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                <AlertTriangle size={14} /> Medium Risk
+                <AlertTriangle size={14} /> Medium Threat
               </div>
               <div style={{ fontSize: '1.5rem', fontWeight: 700, marginTop: '4px', color: 'var(--color-risk-medium)' }}>
                 {stats?.medium ?? 0}
@@ -218,19 +224,28 @@ export default function DashboardPage() {
 
             <div className="card" style={{ padding: '16px' }}>
               <div style={{ fontSize: '0.75rem', color: 'var(--color-risk-high)', textTransform: 'uppercase', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                <AlertCircle size={14} /> High Risk
+                <AlertCircle size={14} /> High / Critical
               </div>
               <div style={{ fontSize: '1.5rem', fontWeight: 700, marginTop: '4px', color: 'var(--color-risk-high)' }}>
-                {stats?.high ?? 0}
+                {stats?.highOrCritical ?? 0}
               </div>
             </div>
 
             <div className="card" style={{ padding: '16px' }}>
-              <div style={{ fontSize: '0.75rem', color: 'var(--color-risk-inconclusive)', textTransform: 'uppercase', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                <HelpCircle size={14} /> Inconclusive
+              <div style={{ fontSize: '0.75rem', color: 'var(--color-risk-high)', textTransform: 'uppercase', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
+                <Lock size={14} /> Weak Posture
               </div>
-              <div style={{ fontSize: '1.5rem', fontWeight: 700, marginTop: '4px', color: 'var(--color-risk-inconclusive)' }}>
-                {stats?.inconclusive ?? 0}
+              <div style={{ fontSize: '1.5rem', fontWeight: 700, marginTop: '4px', color: 'var(--color-risk-high)' }}>
+                {stats?.weakPosture ?? 0}
+              </div>
+            </div>
+
+            <div className="card" style={{ padding: '16px' }}>
+              <div style={{ fontSize: '0.75rem', color: 'var(--color-risk-medium)', textTransform: 'uppercase', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
+                <ShieldAlert size={14} /> Blocked SSRF
+              </div>
+              <div style={{ fontSize: '1.5rem', fontWeight: 700, marginTop: '4px', color: 'var(--color-risk-medium)' }}>
+                {stats?.blockedSsrf ?? 0}
               </div>
             </div>
           </div>
@@ -258,7 +273,7 @@ export default function DashboardPage() {
         ) : scans.length === 0 ? (
           <EmptyState
             title="No scan history available"
-            description="You have not inspected any URLs yet. Enter a destination URL in the box above to generate your first technical risk assessment."
+            description="You have not inspected any URLs yet. Enter a destination URL in the box above to generate your first four-dimensional assessment."
             icon={History}
           />
         ) : (
@@ -276,9 +291,12 @@ export default function DashboardPage() {
                   flexWrap: 'wrap',
                 }}
               >
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', flex: 1, minWidth: '220px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    <RiskBadge riskLevel={scan.assessment?.riskLevel} />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flex: 1, minWidth: '240px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                    <DimensionBadge dimension="threatRisk" value={scan.assessment?.threatRisk} showPrefix />
+                    <DimensionBadge dimension="securityPosture" value={scan.assessment?.securityPosture} showPrefix />
+                    <DimensionBadge dimension="inspectionConfidence" value={scan.assessment?.inspectionConfidence} showPrefix />
+                    <DimensionBadge dimension="policyStatus" value={scan.assessment?.policyStatus} showPrefix />
                     <span style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
                       {formatRelativeTime(scan.createdAt)}
                     </span>

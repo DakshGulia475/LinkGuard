@@ -28,6 +28,10 @@
   --color-risk-high: #A34C3C;
   --color-risk-high-bg: #FAEEEC;
   --color-risk-high-border: #E8BFBA;
+
+  --color-risk-critical: #881D1D;
+  --color-risk-critical-bg: #FDECEC;
+  --color-risk-critical-border: #E5A5A5;
   
   --color-risk-inconclusive: #64748B;
   --color-risk-inconclusive-bg: #F1F5F9;

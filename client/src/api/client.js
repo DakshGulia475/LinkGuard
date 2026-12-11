@@ -53,7 +53,10 @@ apiClient.interceptors.response.use(
       }
     }
 
-    return Promise.reject(new Error(message));
+    const err = new Error(message);
+    err.status = status;
+    err.data = error.response?.data || null;
+    return Promise.reject(err);
   }
 );
 

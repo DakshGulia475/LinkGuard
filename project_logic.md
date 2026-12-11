@@ -2,16 +2,50 @@
 
 ## 1. Overview & Primary Objective
 
-LinkGuard is an intelligent URL analysis, security inspection, and threat detection backend. It allows users to submit URLs for deep inspection, receives a structured risk assessment report, and securely stores historical inspection data.
+LinkGuard is an intelligent URL analysis, security inspection, and threat detection backend and frontend platform. It allows users to submit URLs for deep SSRF-protected inspection, receives a structured four-dimensional Risk Classification V2 report, and securely stores historical inspection data.
 
-In **Phase 1: Backend Completion and Scan Persistence**, the backend has been augmented to:
+In **Risk Classification V2**, every scan independently evaluates four orthogonal dimensions instead of collapsing them into a single risk label:
+1. **`threatRisk`**: `LOW | MEDIUM | HIGH | CRITICAL | UNKNOWN` (deterministic 0–100 score; `LOW` requires `HIGH` confidence and `ALLOWED` policy, and never means guaranteed safe).
+2. **`securityPosture`**: `STRONG | MODERATE | WEAK | NOT_APPLICABLE | UNKNOWN` (7-step precedence engine separating transport/TLS/HTML security headers from maliciousness).
+3. **`inspectionConfidence`**: `HIGH | LIMITED | NONE` (derived from per-hop and aggregate network/HTTP telemetry).
+4. **`policyStatus`**: `ALLOWED | BLOCKED_SSRF | REJECTED_INPUT` (distinguishes syntax/credential input rejection from SSRF blocks and allowed inspections).
+
+Key architectural guarantees:
 - Authenticate requests using JWT bearer tokens.
-- Persist every completed scan report into MongoDB associated with the authenticated user (`req.user.id`).
-- Redact credentials embedded in URLs before persistence and reporting.
-- Provide full scan history retrieval (`GET /api/scans`) with pagination, risk-level filtering, safe substring search, and projection optimization.
-- Provide single report retrieval (`GET /api/scans/:id`) and deletion (`DELETE /api/scans/:id`) with strict per-user ownership enforcement.
-- Configure CORS for local React + Vite development and production origins.
-- Provide centralized error handling, input validation, and configurable rate limiting.
+- Reject malformed URLs, unsupported schemes, non-standard ports, invalid hostname syntax, and embedded credentials (`user:pass@`) as `REJECTED_INPUT` before making any network request or persisting an ordinary scan.
+- Persist completed/partial/SSRF-blocked V2 scan reports into MongoDB associated with `req.user.id`, with `schemaVersion: 2` and a safe legacy adapter (`adaptLegacyScan.js`) for historical V1 records.
+- Redact credentials embedded in URLs across all inspection, hop telemetry, transition, and persistence paths.
+- Provide full scan history retrieval (`GET /api/scans`) with pagination, V1/V2 dimension filtering (`riskLevel`, `threatRisk`, `securityPosture`, `inspectionConfidence`, `policyStatus`), safe substring search, and projection optimization.
+- Keep `reputation.status` strictly as `"not_checked"` until a real reputation provider is integrated.
+
+---
+
+### 1.1 Risk Classification V2 Scoring & Rules
+
+- **Threat-Risk Scoring (0–100)**:
+  - `redirect.cross_domain`: +10 (using `tldts` Public Suffix List; apex-to-www and same-registrable-domain subdomains are `same_domain` +0; initial shortener handoff exempted; repeated visits deduplicated)
+  - `redirect.domain_to_ip`: +15 (deduplicated; does not double-count `url.ip_host`)
+  - `redirect.ip_to_domain`: +10
+  - `redirect.cross_domain_downgrade`: +15 (also applies to domain-to-IP, IP-to-domain, and different-public-IP downgrades; same-domain and same-IP downgrades add +0 threat points and force `WEAK` posture)
+  - `redirect.suspicious_chain`: +15
+  - `redirect.excessive_same_domain_hops`: +15 (3+ same-domain hops when not already flagged as loop/limit)
+  - All `redirect.*` points combined are capped at **40** points after deduplication.
+  - `url.ip_host`: +10 (public IP literal in initial URL)
+  - `url.punycode`: +10
+  - `url.deep_subdomain`: +10 (3+ subdomain labels beyond registrable domain)
+  - `url.shortener`: +5 (curated built-in shortener list)
+  - `url.userinfo`: +10
+  - `url.userinfo_spoof`: +35
+  - `tls.identity_mismatch`: +15 only when corroborated by deception signals (`url.punycode`, `url.userinfo`, `url.userinfo_spoof`, `url.deep_subdomain`, `url.ip_host`, or suspicious redirect transitions).
+  - Thresholds: `0–24` => `LOW` (only if `inspectionConfidence === "HIGH"` and `policyStatus === "ALLOWED"`, else `UNKNOWN`), `25–49` => `MEDIUM`, `50–79` => `HIGH`, `80–100` => `CRITICAL`.
+- **Security Posture Precedence**:
+  1. Any actually contacted HTTP hop, HTTPS-to-HTTP downgrade, or TLS verification failure => `WEAK`
+  2. No destination contacted and no transport evidence => `UNKNOWN`
+  3. Final HTTP status `401`, `403`, or `429` => `UNKNOWN`
+  4. Final HTTP status `404`, `410`, `500+`, or unhandled `3xx` => `NOT_APPLICABLE`
+  5. Mid-chain termination over HTTPS without downgrade or TLS failure => `UNKNOWN`
+  6. HTTPS `304`, `204`, or successful non-document payload => `NOT_APPLICABLE`
+  7. Successfully inspected HTTPS `2xx` HTML/document response => 100 minus deductions (`HSTS -15`, `CSP -20`, `X-Frame-Options -10` unless `CSP frame-ancestors` present, `X-Content-Type-Options -10`, `Referrer-Policy -5`, `Permissions-Policy -5`), classified into `85–100 STRONG`, `55–84 MODERATE`, `0–54 WEAK`.
 
 ---
 

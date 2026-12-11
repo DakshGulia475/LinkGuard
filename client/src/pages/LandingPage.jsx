@@ -5,17 +5,20 @@ import Navbar from '../components/Navbar.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import { scanApi } from '../api/scanApi.js';
 import ErrorMessage from '../components/ErrorMessage.jsx';
+import RejectedInputCard from '../components/RejectedInputCard.jsx';
 
 export default function LandingPage() {
   const { isAuthenticated } = useAuth();
   const navigate = useNavigate();
   const [url, setUrl] = useState('');
   const [error, setError] = useState('');
+  const [rejectedReport, setRejectedReport] = useState(null);
   const [isScanning, setIsScanning] = useState(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    setRejectedReport(null);
 
     const trimmed = url.trim();
     if (!trimmed) {
@@ -23,12 +26,11 @@ export default function LandingPage() {
       return;
     }
 
-    if (!/^https?:\/\//i.test(trimmed)) {
-      setError('URL must begin with http:// or https://');
-      return;
-    }
-
     if (!isAuthenticated) {
+      if (!/^https?:\/\//i.test(trimmed)) {
+        setError('URL must begin with http:// or https://');
+        return;
+      }
       // If not authenticated, redirect to register with intended URL
       navigate('/register', { state: { prefillUrl: trimmed } });
       return;
@@ -43,7 +45,11 @@ export default function LandingPage() {
         throw new Error('Scan completed but report ID was missing.');
       }
     } catch (err) {
-      setError(err.message || 'Inspection failed. Please verify the URL and try again.');
+      if (err.data?.assessment?.policyStatus === 'REJECTED_INPUT') {
+        setRejectedReport(err.data);
+      } else {
+        setError(err.message || 'Inspection failed. Please verify the URL and try again.');
+      }
     } finally {
       setIsScanning(false);
     }
@@ -111,7 +117,7 @@ export default function LandingPage() {
             </p>
 
             {/* Central URL Inspection Form */}
-            <form onSubmit={handleSubmit} style={{ width: '100%', maxWidth: '640px', margin: '0 auto' }}>
+            <form onSubmit={handleSubmit} noValidate style={{ width: '100%', maxWidth: '640px', margin: '0 auto' }}>
               <div
                 style={{
                   display: 'flex',
@@ -129,9 +135,13 @@ export default function LandingPage() {
                 >
                   <div style={{ position: 'relative', width: '100%' }}>
                     <input
-                      type="url"
+                      type="text"
                       value={url}
-                      onChange={(e) => setUrl(e.target.value)}
+                      onChange={(e) => {
+                        setUrl(e.target.value);
+                        if (error) setError('');
+                        if (rejectedReport) setRejectedReport(null);
+                      }}
                       placeholder="https://example.com/login"
                       aria-label="URL to inspect"
                       className="form-input"
@@ -184,6 +194,11 @@ export default function LandingPage() {
               {error && (
                 <div style={{ marginTop: '12px', textAlign: 'left' }}>
                   <ErrorMessage message={error} onDismiss={() => setError('')} />
+                </div>
+              )}
+              {rejectedReport && (
+                <div style={{ textAlign: 'left' }}>
+                  <RejectedInputCard report={rejectedReport} />
                 </div>
               )}
             </form>
@@ -266,7 +281,7 @@ export default function LandingPage() {
                 Scope & Limitations
               </h4>
               <p style={{ fontSize: '0.8125rem', color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
-                LinkGuard relies on passive HTTP inspection and structured heuristic analysis. It does not execute client JavaScript, download malicious binaries, or query commercial third-party threat blacklists unless configured. A low-risk assessment is never a guarantee of destination safety.
+                LinkGuard relies on passive HTTP inspection and four-dimensional heuristic analysis (Threat Risk, Security Posture, Inspection Confidence, and SSRF/Input Policy). It does not execute client JavaScript, download malicious binaries, or consult external threat reputation providers. A LOW threat risk rating is never a guarantee of destination safety.
               </p>
             </div>
           </div>
