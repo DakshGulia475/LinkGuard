@@ -1,0 +1,69 @@
+:root {
+  /* Quiet Technical Color Palette */
+  --color-bg: #F6F6F1;
+  --color-surface: #FFFFFF;
+  --color-surface-muted: #EFF1EB;
+  --color-text-primary: #202923;
+  --color-text-secondary: #68736B;
+  --color-text-muted: #8A968D;
+  --color-border: #E2E4DC;
+  --color-border-subtle: #ECEEE7;
+  
+  /* Primary Forest Green Actions */
+  --color-action: #294C40;
+  --color-action-hover: #203C32;
+  --color-action-active: #172C25;
+  --color-action-light: #EAF0ED;
+  --color-action-text: #FFFFFF;
+  
+  /* Risk Levels */
+  --color-risk-low: #39765A;
+  --color-risk-low-bg: #EDF5F1;
+  --color-risk-low-border: #C6E0D2;
+  
+  --color-risk-medium: #A9792C;
+  --color-risk-medium-bg: #FAF5EB;
+  --color-risk-medium-border: #ECDDBF;
+  
+  --color-risk-high: #A34C3C;
+  --color-risk-high-bg: #FAEEEC;
+  --color-risk-high-border: #E8BFBA;
+  
+  --color-risk-inconclusive: #64748B;
+  --color-risk-inconclusive-bg: #F1F5F9;
+  --color-risk-inconclusive-border: #CBD5E1;
+
+  /* Typography */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
+
+  /* Spacing Scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+
+  /* Radius (8-12px as specified) */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-full: 9999px;
+
+  /* Restrained Minimal Shadows */
+  --shadow-sm: 0 1px 2px rgba(32, 41, 35, 0.04);
+  --shadow-md: 0 2px 4px rgba(32, 41, 35, 0.06);
+
+  /* Touch Target */
+  --min-touch-size: 44px;
+
+  /* Layout */
+  --sidebar-width: 250px;
+  --topbar-height: 56px;
+  --bottombar-height: 60px;
+  --max-content-width: 1160px;
+}

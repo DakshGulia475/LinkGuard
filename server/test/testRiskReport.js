@@ -445,4 +445,45 @@ test("controller returns an inconclusive report when inspection fails", async ()
     assert.equal(response.statusCode, 200);
     assert.equal(response.body.assessment.riskLevel, "inconclusive");
     assert.equal(response.body.assessment.status, "inconclusive");
+    assert.match(response.body.assessment.summary, /DNS failure/);
+});
+
+test("truncated large response preserves completed status, headers, and non-inconclusive risk level", () => {
+    const inspection = completedInspection({
+        responseBytes: 64 * 1024,
+        bodyTruncated: true
+    });
+
+    const report = generateRiskReport(inspection.originalUrl, inspection);
+
+    assert.equal(report.assessment.status, "completed");
+    assert.equal(report.assessment.riskLevel, "low");
+    assert.equal(report.inspection.httpStatus, 200);
+    assert.equal(report.inspection.bodyTruncated, true);
+    assert.equal(report.inspection.securityHeaders.contentSecurityPolicy, true);
+    assert.ok(report.signals.http.some(s => s.id === "http.body_truncated" && s.severity === "info"));
+});
+
+test("genuine DNS, TLS, and timeout errors remain distinguishable in inconclusive reports", () => {
+    const timeoutReport = generateRiskReport(
+        "https://example.com/",
+        null,
+        Object.assign(new Error("Request timed out"), { code: "REQUEST_TIMEOUT" })
+    );
+    assert.equal(timeoutReport.assessment.riskLevel, "inconclusive");
+    assert.match(timeoutReport.assessment.summary, /timed out/i);
+
+    const tlsReport = generateRiskReport(
+        "https://example.com/",
+        null,
+        Object.assign(
+            new Error("TLS handshake or certificate verification failed (CERT_HAS_EXPIRED)"),
+            { code: "REQUEST_FAILED", causeCode: "CERT_HAS_EXPIRED" }
+        )
+    );
+    assert.equal(tlsReport.assessment.riskLevel, "inconclusive");
+    assert.match(tlsReport.assessment.summary, /TLS handshake/i);
+    const failedSignal = tlsReport.signals.http.find(s => s.id === "inspection.failed");
+    assert.equal(failedSignal.evidence.code, "REQUEST_FAILED");
+    assert.equal(failedSignal.evidence.causeCode, "CERT_HAS_EXPIRED");
 });

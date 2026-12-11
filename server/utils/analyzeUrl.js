@@ -23,6 +23,33 @@ function safeUrl(input) {
     }
 }
 
+const INSPECTION_ERROR_LABELS = {
+    DNS_TIMEOUT: "DNS resolution timed out",
+    HOSTNAME_INVALID: "Destination hostname is invalid or prohibited",
+    DESTINATION_PROHIBITED: "Destination IP address is prohibited by security policy",
+    REQUEST_TIMEOUT: "Target HTTP/TLS request timed out",
+    INSPECTION_TIMEOUT: "Inspection deadline exceeded",
+    REDIRECT_LIMIT: "Maximum redirect limit exceeded",
+    REDIRECT_LOOP: "Redirect loop detected"
+};
+
+function describeInspectionError(inspectionError) {
+    if (!inspectionError) {
+        return null;
+    }
+
+    const code = inspectionError.code ?? "INSPECTION_FAILED";
+    if (INSPECTION_ERROR_LABELS[code]) {
+        return INSPECTION_ERROR_LABELS[code];
+    }
+
+    if (typeof inspectionError.message === "string" && inspectionError.message.trim()) {
+        return inspectionError.message.trim();
+    }
+
+    return "HTTP inspection failed";
+}
+
 function getHostname(input) {
     try {
         return new URL(input).hostname.replace(/^\[|\]$/g, "");
@@ -184,6 +211,19 @@ function analyzeUrl(inputUrl, inspection = null, inspectionError = null) {
             );
         }
 
+        if (inspection.bodyTruncated) {
+            addSignal(
+                signals,
+                "http.body_truncated",
+                "info",
+                "Response body reading stopped at the inspection size limit; HTTP status and headers were captured.",
+                {
+                    responseBytes: inspection.responseBytes ?? 0,
+                    bodyTruncated: true
+                }
+            );
+        }
+
         const headers = inspection.securityHeaders;
 
         if (
@@ -202,17 +242,27 @@ function analyzeUrl(inputUrl, inspection = null, inspectionError = null) {
             );
         }
     } else if (inspectionError) {
+        const reason = describeInspectionError(inspectionError);
+        const evidence = {
+            code: inspectionError.code ?? "INSPECTION_FAILED",
+            reason
+        };
+
+        if (inspectionError.causeCode) {
+            evidence.causeCode = inspectionError.causeCode;
+        }
+
         addSignal(
             signals,
             "inspection.failed",
             "info",
-            "The HTTP inspection did not complete. This does not by itself indicate maliciousness.",
-            { code: inspectionError.code ?? "INSPECTION_FAILED" }
+            `The HTTP inspection did not complete (${reason}). This does not by itself indicate maliciousness.`,
+            evidence
         );
     }
 
     return signals;
 }
 
-export { safeUrl };
+export { safeUrl, describeInspectionError };
 export default analyzeUrl;

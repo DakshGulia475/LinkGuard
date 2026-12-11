@@ -82,6 +82,10 @@ const inspectionSchema = new mongoose.Schema(
             type: Number,
             default: null
         },
+        bodyTruncated: {
+            type: Boolean,
+            default: false
+        },
         redirectCount: {
             type: Number,
             default: 0
@@ -187,7 +191,7 @@ scanSchema.index({ userId: 1, createdAt: -1 });
 scanSchema.index({ userId: 1, "assessment.riskLevel": 1, createdAt: -1 });
 
 // Ensure credentials cannot leak via any URL field before validation/save
-scanSchema.pre("save", function (next) {
+scanSchema.pre("save", function () {
     if (this.url) {
         this.url = stripCredentials(this.url);
     }
@@ -205,7 +209,6 @@ scanSchema.pre("save", function (next) {
             }
         }
     }
-    next();
 });
 
 scanSchema.set("toJSON", {

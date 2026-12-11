@@ -1,5 +1,5 @@
 
-import analyzeUrl, { safeUrl } from "./analyzeUrl.js";
+import analyzeUrl, { safeUrl, describeInspectionError } from "./analyzeUrl.js";
 
 const HIGH_SEVERITY = "high";
 const WARNING_SEVERITY = "warning";
@@ -74,8 +74,10 @@ function generateRiskReport(
         summary =
             "No configured warning or high-concern indicators were detected. This is not a guarantee of safety.";
     } else {
-        summary =
-            "There was insufficient evidence to assign a reliable risk level.";
+        const failureDetail = describeInspectionError(inspectionError);
+        summary = failureDetail
+            ? `There was insufficient evidence to assign a reliable risk level (${failureDetail}).`
+            : "There was insufficient evidence to assign a reliable risk level.";
     }
 
     const partial = inspectionError?.partialInspection ?? null;
@@ -113,6 +115,7 @@ function generateRiskReport(
             httpStatus: result?.statusCode ?? null,
             contentType: result?.contentType ?? null,
             responseBytes: result?.responseBytes ?? null,
+            bodyTruncated: Boolean(result?.bodyTruncated),
             redirectCount: result?.redirectCount ?? 0,
 
             redirectChain: (result?.redirectChain ?? []).map(

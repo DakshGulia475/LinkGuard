@@ -8,10 +8,36 @@ import isPublicIp from "./isPublicIp.js";
 const REQUEST_TIMEOUT_MS = 5000;
 const MAX_RESPONSE_BYTES = 64 * 1024;
 
-function makeError(message, code) {
+function makeError(message, code, causeCode = null) {
     const error = new Error(message);
     error.code = code;
+    if (causeCode) {
+        error.causeCode = causeCode;
+    }
     return error;
+}
+
+const TLS_ERROR_CODES = new Set([
+    "DEPTH_ZERO_SELF_SIGNED_CERT",
+    "SELF_SIGNED_CERT_IN_CHAIN",
+    "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+    "CERT_HAS_EXPIRED",
+    "CERT_NOT_YET_VALID",
+    "ERR_TLS_CERT_ALTNAME_INVALID"
+]);
+
+function isTlsError(error) {
+    const code = error?.code;
+    if (typeof code === "string") {
+        if (
+            code.startsWith("ERR_TLS_") ||
+            code.startsWith("ERR_SSL_") ||
+            TLS_ERROR_CODES.has(code)
+        ) {
+            return true;
+        }
+    }
+    return typeof error?.message === "string" && /tls|ssl|certificate/i.test(error.message);
 }
 
 function sameIp(first, second) {
@@ -140,48 +166,89 @@ export function requestUrlCore(
         try {
             req = client.request(options, (res) => {
                 let responseBytes = 0;
+                let bodyTruncated = false;
 
-                const declaredLength = Number(res.headers["content-length"]);
+                const cleanupStreams = () => {
+                    if (!res.destroyed) res.destroy();
+                    if (!req.destroyed) req.destroy();
+                };
+
+                // Attach error handler before inspecting headers or destroying streams
+                res.on("error", (error) => {
+                    if (settled) return;
+                    finish(
+                        makeError(
+                            error.message || "Response read failed",
+                            "REQUEST_FAILED",
+                            error?.code
+                        )
+                    );
+                    cleanupStreams();
+                });
+
+                const rawContentLength = res.headers["content-length"];
+                const declaredLength =
+                    rawContentLength !== undefined && rawContentLength !== ""
+                        ? Number(rawContentLength)
+                        : NaN;
 
                 if (
                     Number.isFinite(declaredLength) &&
                     declaredLength > maxResponseBytes
                 ) {
-                    finish(
-                        makeError("Response body exceeds size limit", "RESPONSE_TOO_LARGE")
-                    );
-                    res.destroy();
-                    req.destroy();
+                    finish(null, {
+                        statusCode: res.statusCode,
+                        headers: res.headers,
+                        responseBytes: 0,
+                        bodyTruncated: true
+                    });
+                    cleanupStreams();
                     return;
                 }
 
                 res.on("data", (chunk) => {
-                    responseBytes += chunk.length;
+                    if (settled) return;
 
-                    if (responseBytes > maxResponseBytes) {
-                        finish(
-                            makeError("Response body exceeds size limit", "RESPONSE_TOO_LARGE")
-                        );
-                        res.destroy();
-                        req.destroy();
+                    if (responseBytes + chunk.length > maxResponseBytes) {
+                        responseBytes = maxResponseBytes;
+                        bodyTruncated = true;
+                        finish(null, {
+                            statusCode: res.statusCode,
+                            headers: res.headers,
+                            responseBytes,
+                            bodyTruncated: true
+                        });
+                        cleanupStreams();
+                        return;
                     }
+
+                    responseBytes += chunk.length;
                 });
 
                 res.on("end", () => {
                     finish(null, {
                         statusCode: res.statusCode,
                         headers: res.headers,
-                        responseBytes
+                        responseBytes,
+                        bodyTruncated
                     });
                 });
 
-                res.on("error", (error) => {
-                    finish(
-                        makeError(
-                            error.message || "Response read failed",
-                            "REQUEST_FAILED"
-                        )
-                    );
+                res.on("close", () => {
+                    if (settled) return;
+
+                    if (res.complete) {
+                        finish(null, {
+                            statusCode: res.statusCode,
+                            headers: res.headers,
+                            responseBytes,
+                            bodyTruncated
+                        });
+                    } else {
+                        finish(
+                            makeError("Response stream closed prematurely", "REQUEST_FAILED")
+                        );
+                    }
                 });
             });
         } catch {
@@ -192,12 +259,26 @@ export function requestUrlCore(
         req.on("error", (error) => {
             if (settled) return;
 
-            if (error.code === "RESPONSE_TOO_LARGE") {
-                finish(makeError("Response body exceeds size limit", "RESPONSE_TOO_LARGE"));
-            } else if (error.code === "ETIMEDOUT" || error.code === "ABORT_ERR") {
-                finish(makeError("Request timed out", "REQUEST_TIMEOUT"));
+            if (error.code === "ETIMEDOUT" || error.code === "ABORT_ERR") {
+                finish(makeError("Request timed out", "REQUEST_TIMEOUT", error.code));
+            } else if (isTlsError(error)) {
+                const detail = error.code ? ` (${error.code})` : "";
+                finish(
+                    makeError(
+                        `TLS handshake or certificate verification failed${detail}`,
+                        "REQUEST_FAILED",
+                        error.code || "TLS_ERROR"
+                    )
+                );
             } else {
-                finish(makeError("HTTP or TLS request failed", "REQUEST_FAILED"));
+                const detail = error.code ? ` (${error.code})` : "";
+                finish(
+                    makeError(
+                        `HTTP request failed${detail}`,
+                        "REQUEST_FAILED",
+                        error.code
+                    )
+                );
             }
         });
 

@@ -1,6 +1,7 @@
 import validateurl from "../utils/validateurl.js";
 import inspectUrl from "../utils/inspectUrl.js";
 import generateRiskReport from "../utils/generateRiskReport.js";
+import { safeUrl } from "../utils/analyzeUrl.js";
 import Scan from "../models/scan.js";
 
 async function checkUrl(req, res, dependencies = {}) {
@@ -29,9 +30,19 @@ async function checkUrl(req, res, dependencies = {}) {
         const inspection = await inspect(url);
         report = generateReport(url, inspection);
     } catch (error) {
+        const errorCode = error?.code || "INSPECTION_FAILED";
+        const errorMessage = error?.message || "Inspection failed";
+
+        console.error("URL inspection failed:", {
+            url: safeUrl(url) ?? "[invalid-url]",
+            code: errorCode,
+            causeCode: error?.causeCode || null,
+            message: errorMessage
+        });
+
         const reportError = error?.code
             ? error
-            : Object.assign(new Error("Inspection failed"), {
+            : Object.assign(new Error(errorMessage), {
                 code: "INSPECTION_FAILED"
             });
 

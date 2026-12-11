@@ -62,12 +62,17 @@ function attachPartialEvidence(error, originalUrl, currentUrl, redirectChain) {
         redirectChain: [...redirectChain],
         contentType: null,
         responseBytes: null,
+        bodyTruncated: false,
         inspectionStatus: "partial",
         securityHeaders: null
     };
 
-    // Only label this a blocked redirect if the destination followed a redirect.
-    if (redirectChain.length > 0 && currentUrl !== originalUrl) {
+    // Only label this a blocked redirect if security policy prohibited the destination after a redirect.
+    if (
+        error?.code === "DESTINATION_PROHIBITED" &&
+        redirectChain.length > 0 &&
+        currentUrl !== originalUrl
+    ) {
         error.blockedUrl = currentUrl;
     }
 
@@ -230,6 +235,7 @@ async function inspectUrl(inputUrl, dependencies = {}) {
                 redirectChain,
                 contentType,
                 responseBytes: response.responseBytes,
+                bodyTruncated: Boolean(response.bodyTruncated),
                 inspectionStatus: "completed",
                 securityHeaders: getSecurityHeaders(response.headers)
             };

@@ -8,6 +8,7 @@ import inspectUrl from "../utils/inspectUrl.js";
 
 let server;
 let baseUrl;
+let chunkedServerWrites = 0;
 
 before(async () => {
     server = http.createServer((req, res) => {
@@ -19,10 +20,43 @@ before(async () => {
 
         if (req.url === "/large") {
             res.writeHead(200, {
-                "Content-Type": "text/plain",
-                "Content-Length": String(128 * 1024)
+                "Content-Type": "text/html; charset=utf-8",
+                "Content-Length": String(128 * 1024),
+                "Strict-Transport-Security": "max-age=31536000",
+                "Content-Security-Policy": "default-src 'self'",
+                "X-Content-Type-Options": "nosniff",
+                "X-Frame-Options": "DENY"
             });
             res.end("A".repeat(128 * 1024));
+            return;
+        }
+
+        if (req.url === "/large-chunked") {
+            chunkedServerWrites = 0;
+            res.writeHead(200, {
+                "Content-Type": "text/html; charset=utf-8",
+                "Strict-Transport-Security": "max-age=31536000",
+                "Content-Security-Policy": "default-src 'self'",
+                "X-Content-Type-Options": "nosniff",
+                "X-Frame-Options": "SAMEORIGIN"
+            });
+
+            const chunk = Buffer.alloc(16 * 1024, "B");
+            let count = 0;
+            const interval = setInterval(() => {
+                if (res.destroyed || res.writableEnded || count >= 32) {
+                    clearInterval(interval);
+                    if (!res.destroyed && !res.writableEnded) {
+                        res.end();
+                    }
+                    return;
+                }
+                count += 1;
+                chunkedServerWrites += 1;
+                res.write(chunk);
+            }, 5);
+
+            res.on("close", () => clearInterval(interval));
             return;
         }
 
@@ -124,11 +158,13 @@ test("transport core pins the request to the supplied IP and reads response meta
     assert.equal(result.statusCode, 404);
     assert.match(result.headers["content-type"], /text\/plain/);
     assert.ok(result.responseBytes > 0);
+    assert.equal(result.bodyTruncated, false);
 });
 
 test("transport core returns server error statuses as HTTP responses", async () => {
     const result = await requestUrlCore(`${baseUrl}/status/500`, "127.0.0.1");
     assert.equal(result.statusCode, 500);
+    assert.equal(result.bodyTruncated, false);
 });
 
 test("transport core does not follow redirects automatically", async () => {
@@ -138,11 +174,25 @@ test("transport core does not follow redirects automatically", async () => {
     assert.equal(result.headers.location, "/status/200");
 });
 
-test("transport core rejects oversized responses", async () => {
-    await assert.rejects(
-        requestUrlCore(`${baseUrl}/large`, "127.0.0.1"),
-        { code: "RESPONSE_TOO_LARGE" }
-    );
+test("transport core stops reading large Content-Length responses and preserves metadata", async () => {
+    const result = await requestUrlCore(`${baseUrl}/large`, "127.0.0.1");
+
+    assert.equal(result.statusCode, 200);
+    assert.equal(result.bodyTruncated, true);
+    assert.equal(result.responseBytes, 0);
+    assert.match(result.headers["content-type"], /text\/html/);
+    assert.equal(result.headers["x-frame-options"], "DENY");
+});
+
+test("transport core stops reading large chunked responses at limit and cleans up stream", async () => {
+    const result = await requestUrlCore(`${baseUrl}/large-chunked`, "127.0.0.1");
+
+    assert.equal(result.statusCode, 200);
+    assert.equal(result.bodyTruncated, true);
+    assert.equal(result.responseBytes, 64 * 1024);
+    assert.equal(result.headers["content-security-policy"], "default-src 'self'");
+    assert.equal(result.headers["x-content-type-options"], "nosniff");
+    assert.ok(chunkedServerWrites < 32, "Server stream should terminate before sending full 512 KB");
 });
 
 test("transport core times out a slow response", async () => {
@@ -211,11 +261,75 @@ test("inspection rejects a redirect to a private IP before requesting it", async
                 return fakeResponse(302, { location: "http://127.0.0.1/admin" });
             }
         }),
-        { code: "DESTINATION_PROHIBITED" }
+        (err) => {
+            assert.equal(err.code, "DESTINATION_PROHIBITED");
+            assert.equal(err.blockedUrl, "http://127.0.0.1/admin");
+            return true;
+        }
     );
 
     // Only the first public destination was requested.
     assert.equal(calls, 1);
+});
+
+test("inspection preserves status and headers when response body is truncated", async () => {
+    const result = await inspectUrl("https://example.com/large", {
+        resolveHostname: fakeResolver,
+        requestUrl: async () => ({
+            statusCode: 200,
+            headers: {
+                "content-type": "text/html; charset=utf-8",
+                "strict-transport-security": "max-age=31536000",
+                "content-security-policy": "default-src 'self'",
+                "x-content-type-options": "nosniff",
+                "x-frame-options": "DENY"
+            },
+            responseBytes: 64 * 1024,
+            bodyTruncated: true
+        })
+    });
+
+    assert.equal(result.statusCode, 200);
+    assert.equal(result.bodyTruncated, true);
+    assert.equal(result.inspectionStatus, "completed");
+    assert.equal(result.securityHeaders.strictTransportSecurity, true);
+    assert.equal(result.securityHeaders.contentSecurityPolicy, true);
+});
+
+test("inspection does not set blockedUrl on non-policy errors after a redirect", async () => {
+    await assert.rejects(
+        inspectUrl("https://example.com/start", {
+            resolveHostname: fakeResolver,
+            requestUrl: async (url) => {
+                if (url === "https://example.com/start") {
+                    return fakeResponse(301, { location: "https://redirect.example/target" });
+                }
+                throw Object.assign(new Error("Request timed out"), { code: "REQUEST_TIMEOUT" });
+            }
+        }),
+        (err) => {
+            assert.equal(err.code, "REQUEST_TIMEOUT");
+            assert.equal(err.blockedUrl, undefined);
+            assert.equal(err.partialInspection.redirectCount, 1);
+            return true;
+        }
+    );
+});
+
+test("inspection handles DNS failure cleanly without setting blockedUrl", async () => {
+    await assert.rejects(
+        inspectUrl("https://example.com/start", {
+            resolveHostname: async () => {
+                throw Object.assign(new Error("NXDOMAIN"), { code: "DNS_FAILED" });
+            },
+            requestUrl: async () => fakeResponse(200)
+        }),
+        (err) => {
+            assert.equal(err.code, "DNS_FAILED");
+            assert.equal(err.blockedUrl, undefined);
+            return true;
+        }
+    );
 });
 
 test("inspection detects redirect loops", async () => {
