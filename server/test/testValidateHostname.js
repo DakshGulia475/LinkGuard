@@ -1,5 +1,6 @@
-
-import validateHostname from "./utils/validateHostname.js";
+import test from "node:test";
+import assert from "node:assert/strict";
+import validateHostname from "../utils/validateHostname.js";
 
 const hostnames = [
     ["example.com", true],
@@ -18,19 +19,12 @@ const hostnames = [
     ["not a hostname", false]
 ];
 
-let passed = 0;
-let failed = 0;
-
-for (const [hostname, expected] of hostnames) {
-    const actual = validateHostname(hostname);
-    const ok = actual === expected;
-
-    console.log(
-        `${JSON.stringify(hostname)} -> ${actual} | ${ok ? "PASS" : "FAIL"}`
-    );
-
-    if (ok) passed++;
-    else failed++;
-}
-
-console.log(`\nSummary: ${passed}/${hostnames.length} passed, ${failed} failed`);
+test("validateHostname classifies valid, internal, and invalid hostnames", () => {
+    for (const [hostname, expected] of hostnames) {
+        assert.equal(
+            validateHostname(hostname),
+            expected,
+            `Expected validateHostname(${JSON.stringify(hostname)}) === ${expected}`
+        );
+    }
+});

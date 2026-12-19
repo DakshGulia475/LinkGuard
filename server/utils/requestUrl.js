@@ -260,10 +260,18 @@ export function requestUrlCore(
                     return;
                 }
 
+                const contentTypeHeader = String(res.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
+                const shouldCollectHtmlText = contentTypeHeader === "text/html" || contentTypeHeader === "application/xhtml+xml";
+                const htmlChunks = shouldCollectHtmlText ? [] : null;
+
                 res.on("data", (chunk) => {
                     if (settled) return;
 
                     if (responseBytes + chunk.length > maxResponseBytes) {
+                        const allowed = maxResponseBytes - responseBytes;
+                        if (htmlChunks && allowed > 0) {
+                            htmlChunks.push(chunk.subarray(0, allowed));
+                        }
                         responseBytes = maxResponseBytes;
                         bodyTruncated = true;
                         finish(null, {
@@ -272,6 +280,7 @@ export function requestUrlCore(
                             responseBytes,
                             bodyTruncated: true,
                             responseBodyStatus: "truncated",
+                            bodyText: htmlChunks ? Buffer.concat(htmlChunks).toString("utf8") : null,
                             tcpConnected: true,
                             tlsVerified
                         });
@@ -279,6 +288,9 @@ export function requestUrlCore(
                         return;
                     }
 
+                    if (htmlChunks) {
+                        htmlChunks.push(chunk);
+                    }
                     responseBytes += chunk.length;
                 });
 
@@ -289,6 +301,7 @@ export function requestUrlCore(
                         responseBytes,
                         bodyTruncated,
                         responseBodyStatus: deriveBodyStatus(responseBytes, bodyTruncated),
+                        bodyText: htmlChunks ? Buffer.concat(htmlChunks).toString("utf8") : null,
                         tcpConnected: true,
                         tlsVerified
                     });
@@ -304,6 +317,7 @@ export function requestUrlCore(
                             responseBytes,
                             bodyTruncated,
                             responseBodyStatus: deriveBodyStatus(responseBytes, bodyTruncated),
+                            bodyText: htmlChunks ? Buffer.concat(htmlChunks).toString("utf8") : null,
                             tcpConnected: true,
                             tlsVerified
                         });

@@ -1,4 +1,5 @@
 import Scan from "../models/scan.js";
+import logger from "../utils/logger.js";
 import {
     isValidV2Scan,
     formatV2ScanSummary,
@@ -159,7 +160,7 @@ async function getScans(req, res, dependencies = {}) {
             }
         });
     } catch (error) {
-        console.error("Error retrieving scan history:", error.message);
+        logger.error({ err: error.message }, "Error retrieving scan history");
         return res.status(500).json({
             message: "Failed to retrieve scan history"
         });
@@ -200,7 +201,7 @@ async function getScanById(req, res, dependencies = {}) {
 
         return res.status(200).json(formatV2ScanResponse(scan));
     } catch (error) {
-        console.error("Error retrieving scan by ID:", error.message);
+        logger.error({ err: error.message }, "Error retrieving scan by ID");
         return res.status(500).json({
             message: "Failed to retrieve scan report"
         });
@@ -238,7 +239,7 @@ async function deleteScan(req, res, dependencies = {}) {
             id
         });
     } catch (error) {
-        console.error("Error deleting scan:", error.message);
+        logger.error({ err: error.message }, "Error deleting scan");
         return res.status(500).json({
             message: "Failed to delete scan report"
         });

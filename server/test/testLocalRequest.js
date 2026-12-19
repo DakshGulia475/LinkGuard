@@ -1,97 +1,56 @@
-
+import test from "node:test";
+import assert from "node:assert/strict";
 import http from "node:http";
+import { requestUrlCore } from "../utils/requestUrl.js";
 
-function testLocalRequest(path, timeoutMs = 5000) {
-    return new Promise((resolve, reject) => {
-        const req = http.get(
-            {
-                hostname: "127.0.0.1",
-                port: 4317,
-                path,
-                timeout: timeoutMs
-            },
-            (res) => {
-                let responseBytes = 0;
-                let settled = false;
-
-                res.on("data", (chunk) => {
-                    responseBytes += chunk.length;
-
-                    if (responseBytes > 64 * 1024) {
-                        settled = true;
-                        req.destroy(
-                            new Error("Response body exceeds size limit")
-                        );
-                    }
-                });
-
-                res.on("end", () => {
-                    if (settled) return;
-
-                    settled = true;
-                    resolve({
-                        statusCode: res.statusCode,
-                        headers: res.headers,
-                        responseBytes
-                    });
-                });
-
-                res.on("error", (error) => {
-                    if (!settled) {
-                        settled = true;
-                        reject(error);
-                    }
-                });
+function startEphemeralServer() {
+    return new Promise((resolve) => {
+        const server = http.createServer((req, res) => {
+            if (req.url === "/redirect") {
+                res.writeHead(302, { Location: "/" });
+                res.end();
+                return;
             }
-        );
-
-        req.on("timeout", () => {
-            req.destroy(new Error("Request timed out"));
+            if (req.url === "/large") {
+                res.writeHead(200, { "Content-Type": "text/plain" });
+                res.end("x".repeat(80 * 1024));
+                return;
+            }
+            if (req.url === "/slow") {
+                setTimeout(() => {
+                    if (!res.writableEnded) {
+                        res.writeHead(200, { "Content-Type": "text/plain" });
+                        res.end("ok");
+                    }
+                }, 1500);
+                return;
+            }
+            res.writeHead(200, { "Content-Type": "text/plain" });
+            res.end("ok");
         });
-
-        req.on("error", reject);
+        server.listen(0, "127.0.0.1", () => {
+            const addr = server.address();
+            resolve({ server, port: addr.port });
+        });
     });
 }
 
-async function runTests() {
-    // Redirect behavior
-    const redirect = await testLocalRequest("/redirect");
+test("local transport core handles redirects, large responses, and timeouts safely", async (t) => {
+    const { server, port } = await startEphemeralServer();
+    t.after(() => new Promise((r) => server.close(r)));
 
-    if (
-        redirect.statusCode === 302 &&
-        redirect.headers.location === "/"
-    ) {
-        console.log("PASS: Redirect returned without following it");
-    } else {
-        console.error("FAIL: Unexpected redirect response");
-    }
+    const redirect = await requestUrlCore(`http://127.0.0.1:${port}/redirect`, "127.0.0.1");
+    assert.equal(redirect.statusCode, 302);
+    assert.equal(redirect.headers.location, "/");
 
-    // Response-size limit
-    try {
-        await testLocalRequest("/large");
-        console.error("FAIL: Oversized response was accepted");
-    } catch (error) {
-        if (error.message.includes("Response body exceeds size limit")) {
-            console.log("PASS: Oversized response rejected");
-        } else {
-            console.error("FAIL: Large response test:", error.message);
-        }
-    }
+    const large = await requestUrlCore(`http://127.0.0.1:${port}/large`, "127.0.0.1", {
+        maxResponseBytes: 64 * 1024
+    });
+    assert.equal(large.bodyTruncated, true);
+    assert.equal(large.responseBytes, 64 * 1024);
 
-    // Timeout
-    try {
-        await testLocalRequest("/slow", 1000);
-        console.error("FAIL: Slow response was accepted");
-    } catch (error) {
-        if (error.message.includes("Request timed out")) {
-            console.log("PASS: Slow response timed out");
-        } else {
-            console.error("FAIL: Timeout test:", error.message);
-        }
-    }
-}
-
-runTests().catch((error) => {
-    console.error("Test runner failed:", error);
-    process.exitCode = 1;
+    await assert.rejects(
+        () => requestUrlCore(`http://127.0.0.1:${port}/slow`, "127.0.0.1", { timeoutMs: 150 }),
+        { code: "REQUEST_TIMEOUT" }
+    );
 });

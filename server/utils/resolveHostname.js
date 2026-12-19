@@ -1,9 +1,16 @@
 import net from "node:net";
 import isPublicIp from "./isPublicIp.js";
 import { classifyHostname } from "./validateHostname.js";
+import { createTtlCache } from "./cache.js";
 
 const DOH_ENDPOINT = "https://cloudflare-dns.com/dns-query";
 const DNS_TIMEOUT_MS = 3000;
+const DNS_CACHE_TTL_MS = 60_000;
+
+const dnsCache = createTtlCache({
+    maxEntries: 500,
+    defaultTtlMs: DNS_CACHE_TTL_MS
+});
 
 function makeError(message, code = "DNS_FAILED") {
     const error = new Error(message);
@@ -103,7 +110,7 @@ async function queryDns(hostname, type, signal) {
         });
 }
 
-async function resolveHostname(hostname, { signal } = {}) {
+async function resolveHostname(hostname, { signal, bypassCache = false } = {}) {
     if (typeof hostname !== "string" || hostname.trim() === "") {
         throw makeError("Invalid hostname", "HOSTNAME_INVALID");
     }
@@ -142,6 +149,13 @@ async function resolveHostname(hostname, { signal } = {}) {
         );
     }
 
+    if (!bypassCache) {
+        const cached = dnsCache.get(normalizedHostname);
+        if (Array.isArray(cached) && cached.length > 0 && cached.every(isPublicIp)) {
+            return [...cached];
+        }
+    }
+
     const [ipv4Addresses, ipv6Addresses] = await Promise.all([
         queryDns(normalizedHostname, "A", signal),
         queryDns(normalizedHostname, "AAAA", signal)
@@ -160,7 +174,15 @@ async function resolveHostname(hostname, { signal } = {}) {
         );
     }
 
+    if (!bypassCache) {
+        dnsCache.set(normalizedHostname, addresses);
+    }
+
     return addresses;
+}
+
+export function clearDnsCache() {
+    dnsCache.clear();
 }
 
 export default resolveHostname;

@@ -1,6 +1,7 @@
 import User from "../models/user.js";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
+import logger from "../utils/logger.js";
 const registerUser = async (req, res) => {
     try {
         // 1. Extract email and password from req.body
@@ -71,7 +72,7 @@ const registerUser = async (req, res) => {
         });
     }
 
-    console.error("Registration error:", error.message);
+    logger.error({ err: error.message }, "Registration error");
 
     return res.status(500).json({
         message: "Internal server error"
@@ -122,7 +123,9 @@ const loginUser =async (req,res)=>{
        },
          process.env.JWT_SECRET,
        {
-         expiresIn:"1d"
+         algorithm: "HS256",
+         issuer: "linkguard",
+         expiresIn: process.env.JWT_EXPIRES_IN || "1d"
        }
     )
      return res.status(200).json(

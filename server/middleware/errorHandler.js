@@ -1,3 +1,5 @@
+import logger from "../utils/logger.js";
+
 export function notFoundHandler(req, res) {
     return res.status(404).json({
         message: `Route not found: ${req.method} ${req.originalUrl}`
@@ -47,9 +49,7 @@ export function errorHandler(err, req, res, next) {
             ? "Internal server error"
             : err.message || "An unexpected error occurred";
 
-    if (process.env.NODE_ENV !== "test") {
-        console.error("Unhandled error:", err);
-    }
+    logger.error({ err: err?.message, statusCode }, "Unhandled error");
 
     return res.status(statusCode).json({
         message

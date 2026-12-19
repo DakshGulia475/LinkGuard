@@ -27,6 +27,20 @@ const POSTURE_OPTIONS = [
   { value: 'UNKNOWN', label: 'Posture: UNKNOWN' },
 ];
 
+const CONFIDENCE_OPTIONS = [
+  { value: '', label: 'All Confidences' },
+  { value: 'HIGH', label: 'Confidence: HIGH' },
+  { value: 'LIMITED', label: 'Confidence: LIMITED' },
+  { value: 'NONE', label: 'Confidence: NONE' },
+];
+
+const POLICY_OPTIONS = [
+  { value: '', label: 'All Policies' },
+  { value: 'ALLOWED', label: 'Policy: ALLOWED' },
+  { value: 'BLOCKED_SSRF', label: 'Policy: BLOCKED_SSRF' },
+  { value: 'REJECTED_INPUT', label: 'Policy: REJECTED_INPUT' },
+];
+
 export default function ScanHistoryPage() {
   const [scans, setScans] = useState([]);
   const [pagination, setPagination] = useState({
@@ -41,6 +55,8 @@ export default function ScanHistoryPage() {
   const [page, setPage] = useState(1);
   const [threatRisk, setThreatRisk] = useState('');
   const [securityPosture, setSecurityPosture] = useState('');
+  const [inspectionConfidence, setInspectionConfidence] = useState('');
+  const [policyStatus, setPolicyStatus] = useState('');
   const [searchInput, setSearchInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -60,6 +76,8 @@ export default function ScanHistoryPage() {
         limit: 10,
         threatRisk: threatRisk || undefined,
         securityPosture: securityPosture || undefined,
+        inspectionConfidence: inspectionConfidence || undefined,
+        policyStatus: policyStatus || undefined,
         search: searchQuery || undefined,
       });
 
@@ -72,7 +90,7 @@ export default function ScanHistoryPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [page, threatRisk, securityPosture, searchQuery]);
+  }, [page, threatRisk, securityPosture, inspectionConfidence, policyStatus, searchQuery]);
 
   useEffect(() => {
     fetchScans();
@@ -171,9 +189,37 @@ export default function ScanHistoryPage() {
                 ))}
               </select>
             </div>
+
+            <div style={{ minWidth: '165px' }}>
+              <select
+                value={inspectionConfidence}
+                onChange={(e) => { setInspectionConfidence(e.target.value); setPage(1); }}
+                className="form-select"
+                style={{ minHeight: '40px', fontSize: '0.875rem' }}
+                aria-label="Filter by inspection confidence"
+              >
+                {CONFIDENCE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
+            </div>
+
+            <div style={{ minWidth: '165px' }}>
+              <select
+                value={policyStatus}
+                onChange={(e) => { setPolicyStatus(e.target.value); setPage(1); }}
+                className="form-select"
+                style={{ minHeight: '40px', fontSize: '0.875rem' }}
+                aria-label="Filter by policy status"
+              >
+                {POLICY_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
+            </div>
           </div>
 
-          {(searchQuery || threatRisk || securityPosture) && (
+          {(searchQuery || threatRisk || securityPosture || inspectionConfidence || policyStatus) && (
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', fontSize: '0.8125rem', color: 'var(--color-text-secondary)' }}>
               <span>Active filters:</span>
               {searchQuery && (
@@ -191,6 +237,16 @@ export default function ScanHistoryPage() {
                   Posture: {securityPosture}
                 </span>
               )}
+              {inspectionConfidence && (
+                <span className="code-box" style={{ padding: '2px 6px', fontSize: '0.75rem' }}>
+                  Confidence: {inspectionConfidence}
+                </span>
+              )}
+              {policyStatus && (
+                <span className="code-box" style={{ padding: '2px 6px', fontSize: '0.75rem' }}>
+                  Policy: {policyStatus}
+                </span>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -198,6 +254,8 @@ export default function ScanHistoryPage() {
                   setSearchQuery('');
                   setThreatRisk('');
                   setSecurityPosture('');
+                  setInspectionConfidence('');
+                  setPolicyStatus('');
                   setPage(1);
                 }}
                 className="btn-subtle"
@@ -218,9 +276,9 @@ export default function ScanHistoryPage() {
         </div>
       ) : scans.length === 0 ? (
         <EmptyState
-          title={searchQuery || threatRisk || securityPosture ? 'No matching scans found' : 'No scan history recorded'}
+          title={searchQuery || threatRisk || securityPosture || inspectionConfidence || policyStatus ? 'No matching scans found' : 'No scan history recorded'}
           description={
-            searchQuery || threatRisk || securityPosture
+            searchQuery || threatRisk || securityPosture || inspectionConfidence || policyStatus
               ? 'Try modifying your search query or dimension filters.'
               : 'Submit target URLs via the scanner to view reports and four-dimensional risk evaluations here.'
           }

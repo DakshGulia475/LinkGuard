@@ -1,8 +1,11 @@
+import logger from "../utils/logger.js";
+
 export function createRateLimiter(options = {}) {
     const windowMs = options.windowMs || 15 * 60 * 1000;
     const max = options.max || 100;
     const maxKeys = options.maxKeys || Number(process.env.RATE_LIMIT_MAX_KEYS) || 10000;
     const message = options.message || "Too many requests, please try again later.";
+    const store = options.store || null;
     const keyGenerator =
         options.keyGenerator ||
         ((req) => req.ip || req.socket?.remoteAddress || "global");
@@ -23,7 +26,7 @@ export function createRateLimiter(options = {}) {
 
     if (interval.unref) interval.unref();
 
-    const limiter = function rateLimiter(req, res, next) {
+    const limiter = async function rateLimiter(req, res, next) {
         if (
             process.env.NODE_ENV === "test" ||
             process.env.DISABLE_RATE_LIMIT === "true"
@@ -33,30 +36,42 @@ export function createRateLimiter(options = {}) {
 
         const key = keyGenerator(req);
         const now = Date.now();
+        let record = null;
 
-        let record = hits.get(key);
-
-        if (!record || now > record.resetTime) {
-            // If new key and capacity reached, clean expired entries first
-            if (!record && hits.size >= maxKeys) {
-                cleanupExpired(now);
+        if (store && typeof store.increment === "function") {
+            try {
+                record = await store.increment(key, windowMs);
+            } catch (err) {
+                logger.warn({ err: err?.message }, "External rate-limit store failed; falling back to in-memory limiter");
+                record = null;
             }
+        }
 
-            // If still at capacity, do NOT evict active client buckets (prevents bypass).
-            // Reject new key safely with 429 to protect server memory.
-            if (!record && hits.size >= maxKeys) {
-                res.setHeader("Retry-After", 60);
-                return res.status(429).json({ message });
+        if (!record) {
+            record = hits.get(key);
+
+            if (!record || now > record.resetTime) {
+                // If new key and capacity reached, clean expired entries first
+                if (!record && hits.size >= maxKeys) {
+                    cleanupExpired(now);
+                }
+
+                // If still at capacity, do NOT evict active client buckets (prevents bypass).
+                // Reject new key safely with 429 to protect server memory.
+                if (!record && hits.size >= maxKeys) {
+                    res.setHeader("Retry-After", 60);
+                    return res.status(429).json({ message });
+                }
+
+                record = { count: 1, resetTime: now + windowMs };
+                hits.set(key, record);
+            } else {
+                record.count += 1;
             }
-
-            record = { count: 1, resetTime: now + windowMs };
-            hits.set(key, record);
-        } else {
-            record.count += 1;
         }
 
         const remaining = Math.max(0, max - record.count);
-        const resetSeconds = Math.ceil((record.resetTime - now) / 1000);
+        const resetSeconds = Math.max(1, Math.ceil((record.resetTime - now) / 1000));
 
         res.setHeader("X-RateLimit-Limit", max);
         res.setHeader("X-RateLimit-Remaining", remaining);

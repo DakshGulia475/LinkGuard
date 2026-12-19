@@ -41,7 +41,10 @@ export function formatV2ScanResponse(scan) {
             url: scan.signals?.url || [],
             redirects: scan.signals?.redirects || [],
             tls: scan.signals?.tls || [],
-            http: scan.signals?.http || []
+            http: scan.signals?.http || [],
+            reputation: scan.signals?.reputation || [],
+            domain: scan.signals?.domain || [],
+            html: scan.signals?.html || []
         },
         inspection: {
             originalUrl: scan.inspection?.originalUrl ?? scan.url,
@@ -57,7 +60,9 @@ export function formatV2ScanResponse(scan) {
             redirectTransitions: scan.inspection?.redirectTransitions || [],
             redirectTransitionCounts: scan.inspection?.redirectTransitionCounts || null,
             telemetry: scan.inspection?.telemetry || null,
-            securityHeaders: scan.inspection?.securityHeaders ?? null
+            securityHeaders: scan.inspection?.securityHeaders ?? null,
+            domainAge: scan.inspection?.domainAge ?? null,
+            htmlAnalysis: scan.inspection?.htmlAnalysis ?? null
         },
         reputation: scan.reputation || { status: "not_checked", provider: null },
         limitations: scan.limitations || [],

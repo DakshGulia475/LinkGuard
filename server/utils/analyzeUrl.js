@@ -4,6 +4,7 @@ import isPublicIp from "./isPublicIp.js";
 import { isShortenerHostname } from "./shorteners.js";
 import { analyzeRedirects, extractHostInfo } from "./classifyRedirects.js";
 import { isTlsError } from "./requestUrl.js";
+import { analyzeLexicalUrl } from "./lexicalAnalysis.js";
 
 const DEEP_SUBDOMAIN_THRESHOLD = 3;
 
@@ -338,6 +339,12 @@ function analyzeUrlDetailed(inputUrl, inspection = null, inspectionError = null)
             { hostname: initialHostname },
             { points: 5, category: "url" }
         );
+    }
+
+    // 6b. Lexical & homograph / typosquatting / path & query pattern analysis
+    const lexicalSignals = analyzeLexicalUrl(parsed);
+    for (const lSignal of lexicalSignals) {
+        signals.push(lSignal);
     }
 
     // 7. Redirect classification & scoring

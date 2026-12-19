@@ -2,6 +2,9 @@ import { validateInputUrl } from "../utils/validateurl.js";
 import inspectUrl from "../utils/inspectUrl.js";
 import generateRiskReport from "../utils/generateRiskReport.js";
 import { safeUrl } from "../utils/analyzeUrl.js";
+import { checkThreatIntelligence, checkThreatIntelligenceChain } from "../utils/threatIntel.js";
+import { lookupDomainAge } from "../utils/rdapLookup.js";
+import logger, { sanitizeUrlForLog } from "../utils/logger.js";
 import {
     isDevFixtureEnabled,
     isDevFixtureUrl,
@@ -15,6 +18,8 @@ async function checkUrl(req, res, dependencies = {}) {
     const inspect = dependencies.inspectUrl ?? inspectUrl;
     const ScanModel = dependencies.Scan ?? Scan;
     const runDevFixture = dependencies.runDevHighRiskFixture ?? runDevHighRiskFixture;
+    const checkThreatIntel = dependencies.checkThreatIntelligence ?? checkThreatIntelligence;
+    const checkDomainAge = dependencies.lookupDomainAge ?? lookupDomainAge;
 
     // Dedicated development-only fixture integration path (disabled in production,
     // strictly gated to the single allowlisted fixture URL, never weakens SSRF/input validation).
@@ -44,7 +49,7 @@ async function checkUrl(req, res, dependencies = {}) {
                 ...report
             });
         } catch (error) {
-            console.error("Dev risk fixture failed:", error.message);
+            logger.error({ err: error.message }, "Dev risk fixture failed");
             return res.status(500).json({
                 message: "Development risk fixture failed"
             });
@@ -79,29 +84,59 @@ async function checkUrl(req, res, dependencies = {}) {
         });
     }
 
-    let report;
+    let inspection = null;
+    let reportError = null;
+
     try {
-        const inspection = await inspect(rawUrl);
-        report = generateReport(rawUrl, inspection);
+        inspection = await inspect(rawUrl);
     } catch (error) {
         const errorCode = error?.code || "INSPECTION_FAILED";
         const errorMessage = error?.message || "Inspection failed";
 
-        console.error("URL inspection failed:", {
-            url: safeUrl(rawUrl) ?? "[invalid-url]",
+        logger.warn({
+            url: sanitizeUrlForLog(rawUrl),
             code: errorCode,
             causeCode: error?.causeCode || null,
             message: errorMessage
-        });
+        }, "URL inspection failed");
 
-        const reportError = error?.code
+        reportError = error?.code
             ? error
             : Object.assign(new Error(errorMessage), {
                 code: "INSPECTION_FAILED"
             });
-
-        report = generateReport(rawUrl, null, reportError);
     }
+
+    let threatIntel = null;
+    let domainAge = null;
+    const isRejectedOrBlocked =
+        reportError?.code === "URL_INVALID" ||
+        reportError?.code === "URL_CREDENTIALS_REJECTED" ||
+        reportError?.code === "HOSTNAME_INVALID" ||
+        reportError?.code === "DESTINATION_PROHIBITED";
+
+    // Run threat intelligence and RDAP in live controller flow (or when explicitly injected in tests)
+    const shouldEnrich =
+        !isRejectedOrBlocked &&
+        ((process.env.NODE_ENV !== "test" && !dependencies.inspectUrl) ||
+            Boolean(dependencies.checkThreatIntelligence || dependencies.lookupDomainAge));
+
+    if (!isRejectedOrBlocked && shouldEnrich) {
+        const hopUrls = (inspection?.redirectChain || []).flatMap((h) => [h?.from, h?.to]);
+        const candidateUrls = [safeUrl(rawUrl) || rawUrl, ...hopUrls, inspection?.finalUrl].filter(Boolean);
+        const targetForRdap = inspection?.finalUrl || safeUrl(rawUrl) || rawUrl;
+        const [tiResult, rdapResult] = await Promise.allSettled([
+            checkThreatIntelligenceChain(candidateUrls, { checker: checkThreatIntel }),
+            checkDomainAge(targetForRdap)
+        ]);
+        threatIntel = tiResult.status === "fulfilled" ? tiResult.value : null;
+        domainAge = rdapResult.status === "fulfilled" ? rdapResult.value : null;
+    }
+
+    const report = generateReport(rawUrl, inspection, reportError, {
+        threatIntel,
+        domainAge
+    });
 
     // If late syntax/input rejection occurred without contacting any target, do not persist as ordinary scan.
     if (report.assessment?.policyStatus === "REJECTED_INPUT") {
@@ -129,7 +164,7 @@ async function checkUrl(req, res, dependencies = {}) {
             ...report
         });
     } catch (dbError) {
-        console.error("Scan persistence failed:", dbError.message);
+        logger.error({ err: dbError.message }, "Scan persistence failed");
         return res.status(500).json({
             message: "Failed to persist scan report"
         });

@@ -3,6 +3,7 @@ import isPublicIp from "./isPublicIp.js";
 import validateurl from "./validateurl.js";
 import resolveHostname from "./resolveHostname.js";
 import requestUrl, { isTlsError } from "./requestUrl.js";
+import { analyzeHtmlContent } from "./htmlAnalysis.js";
 
 const INSPECTION_TIMEOUT_MS = 15_000;
 const MAX_REDIRECTS = 5;
@@ -41,7 +42,7 @@ function normalizeUrl(input) {
     }
 
     if (url.username || url.password) {
-        throw makeError("URL credentials are not allowed", "URL_INVALID");
+        throw makeError("URL credentials are not allowed", "URL_CREDENTIALS_REJECTED");
     }
 
     const expectedPort = url.protocol === "https:" ? 443 : 80;
@@ -525,7 +526,8 @@ async function inspectUrl(inputUrl, dependencies = {}) {
                 bodyTruncated: Boolean(response.bodyTruncated),
                 responseBodyStatus: bodyStatus,
                 inspectionStatus: "completed",
-                securityHeaders: getSecurityHeaders(response.headers)
+                securityHeaders: getSecurityHeaders(response.headers),
+                htmlAnalysis: response.bodyText ? analyzeHtmlContent(response.bodyText, currentUrl) : null
             };
         }
 

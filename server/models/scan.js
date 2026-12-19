@@ -126,6 +126,14 @@ const inspectionSchema = new mongoose.Schema(
         securityHeaders: {
             type: mongoose.Schema.Types.Mixed,
             default: null
+        },
+        domainAge: {
+            type: mongoose.Schema.Types.Mixed,
+            default: null
+        },
+        htmlAnalysis: {
+            type: mongoose.Schema.Types.Mixed,
+            default: null
         }
     },
     { _id: false }
@@ -219,6 +227,18 @@ const reputationSchema = new mongoose.Schema(
         provider: {
             type: String,
             default: null
+        },
+        checkedProviders: {
+            type: [mongoose.Schema.Types.Mixed],
+            default: []
+        },
+        matches: {
+            type: [mongoose.Schema.Types.Mixed],
+            default: []
+        },
+        checkedAt: {
+            type: String,
+            default: null
         }
     },
     { _id: false }
@@ -252,7 +272,10 @@ const scanSchema = new mongoose.Schema(
             url: { type: [signalSchema], default: [] },
             redirects: { type: [signalSchema], default: [] },
             tls: { type: [signalSchema], default: [] },
-            http: { type: [signalSchema], default: [] }
+            http: { type: [signalSchema], default: [] },
+            reputation: { type: [signalSchema], default: [] },
+            domain: { type: [signalSchema], default: [] },
+            html: { type: [signalSchema], default: [] }
         },
         inspection: {
             type: inspectionSchema,

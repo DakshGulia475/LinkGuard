@@ -16,7 +16,9 @@ import {
   getHttpStatusText,
   getThreatRiskMeta,
   getSecurityPostureMeta,
+  getReputationMeta,
   formatBodyStatus,
+  isValidV2ScanReport,
 } from '../utils/formatters.js';
 
 function isValidV2Report(scan) {
@@ -90,8 +92,8 @@ export default function ScanReportPage() {
     setError('');
     try {
       const data = await scanApi.getScanById(id);
-      if (!isValidV2Report(data)) {
-        setError('This scan record does not satisfy the required Risk Classification V2 schema.');
+      if (!isValidV2ScanReport(data)) {
+        setError('This scan record does not satisfy the Risk Classification V2 schema. Legacy V1 scans are retired.');
         setScan(null);
         return;
       }
@@ -156,7 +158,10 @@ export default function ScanReportPage() {
 
   const threatMeta = getThreatRiskMeta(assessment.threatRisk);
   const postureMeta = getSecurityPostureMeta(assessment.securityPosture);
+  const reputationMeta = getReputationMeta(reputation.status);
   const telemetry = inspection.telemetry || null;
+  const domainAge = inspection.domainAge || null;
+  const htmlAnalysis = inspection.htmlAnalysis || null;
   const scoreBreakdown = Array.isArray(assessment.threatScoreBreakdown)
     ? assessment.threatScoreBreakdown
     : [];
@@ -366,6 +371,9 @@ export default function ScanReportPage() {
               padding: '10px 12px',
               fontSize: '0.75rem',
               color: 'var(--color-text-secondary)',
+              backgroundColor: reputationMeta.bg,
+              border: `1px solid ${reputationMeta.border}`,
+              borderRadius: 'var(--radius-sm)',
               display: 'flex',
               flexDirection: 'column',
               gap: '4px',
@@ -373,13 +381,25 @@ export default function ScanReportPage() {
           >
             <div>
               <strong>External Threat Reputation:</strong>{' '}
-              <span className="mono" style={{ color: 'var(--color-text-primary)' }}>
-                {reputation.status === 'not_checked' ? 'NOT CHECKED' : reputation.status}
+              <span className="mono" style={{ color: reputationMeta.color, fontWeight: 600 }}>
+                {reputationMeta.label}
               </span>
+              {reputation.provider && (
+                <span className="mono" style={{ marginLeft: '6px', color: 'var(--color-text-muted)' }}>
+                  ({reputation.provider})
+                </span>
+              )}
             </div>
-            <div>
-              No third-party threat intelligence or URL reputation provider was consulted.
-            </div>
+            <div>{reputationMeta.description}</div>
+            {Array.isArray(reputation.checkedProviders) && reputation.checkedProviders.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '4px' }}>
+                {reputation.checkedProviders.map((cp, idx) => (
+                  <span key={idx} className="code-box" style={{ padding: '2px 6px', fontSize: '0.6875rem' }}>
+                    {cp.provider}: {cp.status}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -452,8 +472,43 @@ export default function ScanReportPage() {
               {inspection.redirectCount ?? 0}
             </div>
           </div>
+
+          <div className="card-muted">
+            <div style={{ fontSize: '0.6875rem', color: 'var(--color-text-muted)', textTransform: 'uppercase' }}>
+              Domain Age (RDAP)
+            </div>
+            <div style={{ fontSize: '0.8125rem', fontWeight: 600, marginTop: '2px' }}>
+              {domainAge?.status === 'available' && typeof domainAge.ageDays === 'number'
+                ? `${domainAge.ageDays} day(s)`
+                : domainAge?.status
+                  ? domainAge.status.replace(/_/g, ' ')
+                  : 'Not recorded'}
+            </div>
+            {domainAge?.registrationDate && (
+              <div style={{ fontSize: '0.6875rem', color: 'var(--color-text-muted)', marginTop: '2px' }}>
+                Registered: {formatDate(domainAge.registrationDate)}
+              </div>
+            )}
+          </div>
         </div>
       </div>
+
+      {/* Static HTML Inspection Findings (when inspected) */}
+      {htmlAnalysis?.inspected && (
+        <div className="card" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <h2 style={{ fontSize: '1rem', fontWeight: 600 }}>
+            Static HTML Inspection (No Script Execution)
+          </h2>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px' }}>
+            <TelemetryPill label="Password Fields" value={htmlAnalysis.passwordFieldCount} />
+            <TelemetryPill label="HTML Forms" value={htmlAnalysis.formCount} />
+            <TelemetryPill label="Cross-Origin Form" value={htmlAnalysis.hasCrossOriginForm} />
+            <TelemetryPill label="Insecure Form Action" value={htmlAnalysis.hasInsecureFormAction} />
+            <TelemetryPill label="External Meta Refresh" value={htmlAnalysis.hasExternalMetaRefresh} />
+            <TelemetryPill label="Hidden/Obfuscated" value={Boolean(htmlAnalysis.hasHiddenIframe || htmlAnalysis.hasObfuscatedScript)} />
+          </div>
+        </div>
+      )}
 
       {/* Per-Hop Redirect Telemetry & Transition Classifications */}
       <div className="card" style={{ padding: '24px' }}>

@@ -256,33 +256,57 @@ export function analyzeRedirects({
                 0,
                 toInfo.url
             );
-        } else if (isDowngrade) {
-            if (transitionType === "same_domain" || transitionType === "same_public_ip") {
-                signalId = "redirect.same_domain_downgrade";
-                addRedirectSignal(
-                    "redirect.same_domain_downgrade",
-                    "warning",
-                    "A same-domain redirect downgraded HTTPS to unencrypted HTTP. This weakens transport security posture.",
-                    {
-                        fromHost: fromInfo.hostname,
-                        toHost: toInfo.hostname,
-                        statusCode: edge.statusCode,
-                        transitionType,
-                        protocolChange
-                    },
-                    0,
-                    `${fromInfo.hostname}->${toInfo.hostname}`
-                );
-            } else {
-                signalId = "redirect.cross_domain_downgrade";
-                const dedupKey = `${getEntityKey(fromInfo)}->${targetKey}`;
-                if (!scoredSignals.has(`${signalId}:${dedupKey}`)) {
-                    pointsAwarded = 15;
+        } else {
+            if (isDowngrade) {
+                if (transitionType === "same_domain" || transitionType === "same_public_ip") {
+                    signalId = "redirect.same_domain_downgrade";
+                    addRedirectSignal(
+                        "redirect.same_domain_downgrade",
+                        "warning",
+                        "A same-domain redirect downgraded HTTPS to unencrypted HTTP. This weakens transport security posture.",
+                        {
+                            fromHost: fromInfo.hostname,
+                            toHost: toInfo.hostname,
+                            statusCode: edge.statusCode,
+                            transitionType,
+                            protocolChange
+                        },
+                        0,
+                        `${fromInfo.hostname}->${toInfo.hostname}`
+                    );
+                } else {
+                    signalId = "redirect.cross_domain_downgrade";
+                    const dedupKey = `${getEntityKey(fromInfo)}->${targetKey}`;
+                    if (!scoredSignals.has(`${signalId}:${dedupKey}`)) {
+                        pointsAwarded += 15;
+                    }
+                    addRedirectSignal(
+                        "redirect.cross_domain_downgrade",
+                        "high",
+                        "A cross-origin redirect downgraded HTTPS to unencrypted HTTP.",
+                        {
+                            fromHost: fromInfo.hostname,
+                            toHost: toInfo.hostname,
+                            statusCode: edge.statusCode,
+                            transitionType,
+                            protocolChange
+                        },
+                        15,
+                        dedupKey
+                    );
+                }
+            }
+
+            if (transitionType === "domain_to_ip") {
+                const ipSig = "redirect.domain_to_ip";
+                signalId = signalId ? `${signalId}+${ipSig}` : ipSig;
+                if (!scoredSignals.has(`${ipSig}:${targetKey}`)) {
+                    pointsAwarded += 15;
                 }
                 addRedirectSignal(
-                    "redirect.cross_domain_downgrade",
+                    ipSig,
                     "high",
-                    "A cross-origin redirect downgraded HTTPS to unencrypted HTTP.",
+                    "A domain redirected directly to a public IP address instead of a domain name.",
                     {
                         fromHost: fromInfo.hostname,
                         toHost: toInfo.hostname,
@@ -291,94 +315,74 @@ export function analyzeRedirects({
                         protocolChange
                     },
                     15,
-                    dedupKey
+                    targetKey
                 );
-            }
-        } else if (transitionType === "same_domain") {
-            sameDomainHopCount += 1;
-        } else if (transitionType === "same_public_ip") {
-            sameDomainHopCount += 1;
-        } else if (transitionType === "domain_to_ip") {
-            signalId = "redirect.domain_to_ip";
-            if (!scoredSignals.has(`${signalId}:${targetKey}`)) {
-                pointsAwarded = 15;
-            }
-            addRedirectSignal(
-                "redirect.domain_to_ip",
-                "high",
-                "A domain redirected directly to a public IP address instead of a domain name.",
-                {
-                    fromHost: fromInfo.hostname,
-                    toHost: toInfo.hostname,
-                    statusCode: edge.statusCode,
-                    transitionType,
-                    protocolChange
-                },
-                15,
-                targetKey
-            );
-        } else if (transitionType === "ip_to_domain") {
-            signalId = "redirect.ip_to_domain";
-            if (!scoredSignals.has(`${signalId}:${targetKey}`)) {
-                pointsAwarded = 10;
-            }
-            addRedirectSignal(
-                "redirect.ip_to_domain",
-                "warning",
-                "A public IP address redirected to a domain name.",
-                {
-                    fromHost: fromInfo.hostname,
-                    toHost: toInfo.hostname,
-                    statusCode: edge.statusCode,
-                    transitionType,
-                    protocolChange
-                },
-                10,
-                targetKey
-            );
-        } else if (transitionType === "cross_domain" || transitionType === "different_public_ip") {
-            if (isExemptShortenerTransition) {
-                signalId = "redirect.shortener_handoff";
+            } else if (transitionType === "ip_to_domain") {
+                const domSig = "redirect.ip_to_domain";
+                signalId = signalId ? `${signalId}+${domSig}` : domSig;
+                if (!scoredSignals.has(`${domSig}:${targetKey}`)) {
+                    pointsAwarded += 10;
+                }
                 addRedirectSignal(
-                    "redirect.shortener_handoff",
-                    "info",
-                    "The URL shortener redirected to its destination domain. Initial shortener handoffs are exempt from cross-domain threat scoring.",
+                    domSig,
+                    "warning",
+                    "A public IP address redirected to a domain name.",
                     {
                         fromHost: fromInfo.hostname,
                         toHost: toInfo.hostname,
                         statusCode: edge.statusCode,
                         transitionType,
-                        protocolChange,
-                        exemptedShortenerTransition: true
+                        protocolChange
                     },
-                    0,
+                    10,
                     targetKey
                 );
-            } else {
-                distinctCrossDomainEntities.add(targetKey);
-                if (alreadyVisitedTarget) {
-                    hasCrossDomainRevisit = true;
-                } else {
-                    signalId = "redirect.cross_domain";
-                    if (!scoredSignals.has(`${signalId}:${targetKey}`)) {
-                        pointsAwarded = 10;
-                    }
+            } else if (!isDowngrade && (transitionType === "same_domain" || transitionType === "same_public_ip")) {
+                sameDomainHopCount += 1;
+            } else if (!isDowngrade && (transitionType === "cross_domain" || transitionType === "different_public_ip")) {
+                if (isExemptShortenerTransition) {
+                    signalId = "redirect.shortener_handoff";
                     addRedirectSignal(
-                        "redirect.cross_domain",
-                        "warning",
-                        "A redirect crossed to a different registrable domain or public IP.",
+                        "redirect.shortener_handoff",
+                        "info",
+                        "The URL shortener redirected to its destination domain. Initial shortener handoffs are exempt from cross-domain threat scoring.",
                         {
                             fromHost: fromInfo.hostname,
                             toHost: toInfo.hostname,
-                            fromDomain: fromInfo.registrableDomain || fromInfo.normalizedIp,
-                            toDomain: toInfo.registrableDomain || toInfo.normalizedIp,
                             statusCode: edge.statusCode,
                             transitionType,
-                            protocolChange
+                            protocolChange,
+                            exemptedShortenerTransition: true
                         },
-                        10,
+                        0,
                         targetKey
                     );
+                } else {
+                    distinctCrossDomainEntities.add(targetKey);
+                    if (alreadyVisitedTarget) {
+                        hasCrossDomainRevisit = true;
+                    } else {
+                        signalId = "redirect.cross_domain";
+                        if (!scoredSignals.has(`${signalId}:${targetKey}`)) {
+                            pointsAwarded = 10;
+                        }
+                        addRedirectSignal(
+                            "redirect.cross_domain",
+                            "warning",
+                            "A redirect crossed to a different registrable domain or public IP.",
+                            {
+                                fromHost: fromInfo.hostname,
+                                toHost: toInfo.hostname,
+                                fromDomain: fromInfo.registrableDomain || fromInfo.normalizedIp,
+                                toDomain: toInfo.registrableDomain || toInfo.normalizedIp,
+                                statusCode: edge.statusCode,
+                                transitionType,
+                                protocolChange
+                            },
+                            10,
+                            targetKey
+                        );
+                    }
                 }
             }
         }

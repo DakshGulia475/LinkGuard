@@ -5,8 +5,10 @@ import {
   getSecurityPostureMeta,
   getConfidenceMeta,
   getPolicyStatusMeta,
+  getReputationMeta,
   formatTransitionType,
   formatBodyStatus,
+  isValidV2ScanReport,
 } from "../src/utils/formatters.js";
 
 test("V2 threat risk formatters never claim LOW means safe", () => {
@@ -35,4 +37,39 @@ test("Security posture, confidence, policy, transition, and body status formatte
 
   assert.equal(formatTransitionType("domain_to_ip"), "Domain → Public IP");
   assert.match(formatBodyStatus("not_read"), /not read/i);
+});
+
+test("Reputation formatter distinguishes malicious, unavailable, clean, and not_checked honestly", () => {
+  assert.equal(getReputationMeta("malicious").label, "MALICIOUS");
+  const unavailable = getReputationMeta("unavailable");
+  assert.equal(unavailable.label, "UNAVAILABLE");
+  assert.match(unavailable.description, /never treated as clean/i);
+  const clean = getReputationMeta("clean");
+  assert.match(clean.description, /does not guarantee safety/i);
+  assert.equal(getReputationMeta("not_checked").label, "NOT CHECKED");
+});
+
+test("isValidV2ScanReport accepts V2 scans and rejects retired legacy V1 scans", () => {
+  const v2 = {
+    schemaVersion: 2,
+    url: "https://example.com/",
+    assessment: {
+      threatRisk: "LOW",
+      securityPosture: "STRONG",
+      inspectionConfidence: "HIGH",
+      policyStatus: "ALLOWED",
+      threatScore: 0,
+    },
+  };
+  assert.equal(isValidV2ScanReport(v2), true);
+
+  const legacyV1 = {
+    url: "https://old.example.com/",
+    assessment: {
+      riskLevel: "low",
+      status: "completed",
+      summary: "Old V1 scan",
+    },
+  };
+  assert.equal(isValidV2ScanReport(legacyV1), false);
 });

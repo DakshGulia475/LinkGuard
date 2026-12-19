@@ -1,63 +1,85 @@
-
+import test from "node:test";
+import assert from "node:assert/strict";
 import resolveHostname from "../utils/resolveHostname.js";
 
-const testCases = [
-    { input: "example.com", expected: "ALLOW" },
-    { input: "google.com", expected: "ALLOW" },
-
-    { input: "localhost", expected: "BLOCK" },
-    { input: "api.localhost", expected: "BLOCK" },
-    { input: "intranet", expected: "BLOCK" },
-    { input: "service.internal", expected: "BLOCK" },
-    { input: "invalid-domain.example", expected: "BLOCK" },
-
-    { input: "-bad.example.com", expected: "BLOCK" },
-    { input: "good..example.com", expected: "BLOCK" },
-    { input: "not a hostname", expected: "BLOCK" },
-    { input: "", expected: "BLOCK" },
-
-    { input: "127.0.0.1", expected: "BLOCK" },
-    { input: "192.168.1.25", expected: "BLOCK" },
-    { input: "169.254.169.254", expected: "BLOCK" },
-    { input: "10.0.0.1", expected: "BLOCK" },
-    { input: "::1", expected: "BLOCK" },
-    { input: "::ffff:192.168.1.25", expected: "BLOCK" }
+const BLOCKED_INPUTS = [
+    "localhost",
+    "api.localhost",
+    "intranet",
+    "service.internal",
+    "invalid-domain.example",
+    "-bad.example.com",
+    "good..example.com",
+    "not a hostname",
+    "",
+    "127.0.0.1",
+    "192.168.1.25",
+    "169.254.169.254",
+    "10.0.0.1",
+    "::1",
+    "::ffff:192.168.1.25"
 ];
 
-let passed = 0;
-let failed = 0;
+test("resolveHostname blocks prohibited internal, invalid, and private IP targets", async () => {
+    for (const input of BLOCKED_INPUTS) {
+        await assert.rejects(
+            () => resolveHostname(input),
+            (err) => Boolean(err && err.code)
+        );
+    }
+});
 
-for (const test of testCases) {
-    console.log(`\nChecking: ${JSON.stringify(test.input)}`);
+test("resolveHostname resolves public IP literals directly", async () => {
+    const ips = await resolveHostname("93.184.216.34");
+    assert.deepEqual(ips, ["93.184.216.34"]);
+});
+
+test("resolveHostname resolves public domains via DoH and rejects DNS rebinding to private IPs", async () => {
+    const originalFetch = globalThis.fetch;
 
     try {
-        const addresses = await resolveHostname(test.input);
-        const actual = "ALLOW";
+        // 1. Valid public DoH response
+        globalThis.fetch = async (url) => {
+            const parsed = new URL(url);
+            const name = parsed.searchParams.get("name");
+            const type = parsed.searchParams.get("type");
+            const expectedType = type === "A" ? 1 : 28;
+            return {
+                ok: true,
+                json: async () => ({
+                    Status: 0,
+                    TC: false,
+                    Question: [{ name, type: expectedType }],
+                    Answer: type === "A" ? [{ type: 1, data: "93.184.216.34" }] : []
+                })
+            };
+        };
 
-        console.log("Resolved IPs:", addresses);
+        const publicIps = await resolveHostname("example.com", { bypassCache: true });
+        assert.deepEqual(publicIps, ["93.184.216.34"]);
 
-        if (actual === test.expected) {
-            console.log("Check: PASS");
-            passed++;
-        } else {
-            console.log(`Check: FAIL — expected ${test.expected}`);
-            failed++;
-        }
-    } catch (error) {
-        const actual = "BLOCK";
+        // 2. DNS rebinding to private IP must be rejected
+        globalThis.fetch = async (url) => {
+            const parsed = new URL(url);
+            const name = parsed.searchParams.get("name");
+            const type = parsed.searchParams.get("type");
+            const expectedType = type === "A" ? 1 : 28;
+            return {
+                ok: true,
+                json: async () => ({
+                    Status: 0,
+                    TC: false,
+                    Question: [{ name, type: expectedType }],
+                    Answer: type === "A" ? [{ type: 1, data: "127.0.0.1" }] : []
+                })
+            };
+        };
 
-        console.log("Reason:", error.message);
-
-        if (actual === test.expected) {
-            console.log("Check: PASS");
-            passed++;
-        } else {
-            console.log(`Check: FAIL — expected ${test.expected}`);
-            failed++;
-        }
+        await assert.rejects(
+            () => resolveHostname("rebind.example.com", { bypassCache: true }),
+            { code: "DESTINATION_PROHIBITED" }
+        );
+    } finally {
+        globalThis.fetch = originalFetch;
     }
-}
-
-console.log("\n========== SUMMARY ==========");
-console.log(`Passed: ${passed}/${testCases.length}`);
-console.log(`Failed: ${failed}/${testCases.length}`);
+});

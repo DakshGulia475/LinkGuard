@@ -143,7 +143,15 @@ export default function SignalsList({ signals }) {
     );
   }
 
-  const { url = [], redirects = [], tls = [], http = [] } = signals;
+  const {
+    url = [],
+    redirects = [],
+    tls = [],
+    http = [],
+    reputation = [],
+    domain = [],
+    html = [],
+  } = signals;
 
   return (
     <div>
@@ -151,6 +159,15 @@ export default function SignalsList({ signals }) {
       <SignalCategorySection title="Redirect Chain Signals" signals={redirects} />
       <SignalCategorySection title="TLS & Certificate Signals" signals={tls} />
       <SignalCategorySection title="HTTP & Inspection Signals" signals={http} />
+      {reputation.length > 0 && (
+        <SignalCategorySection title="Threat Intelligence Signals" signals={reputation} />
+      )}
+      {domain.length > 0 && (
+        <SignalCategorySection title="Domain Age (RDAP) Signals" signals={domain} />
+      )}
+      {html.length > 0 && (
+        <SignalCategorySection title="Static HTML Inspection Signals" signals={html} />
+      )}
     </div>
   );
 }

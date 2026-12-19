@@ -761,7 +761,7 @@ describe("Phase 1: Backend Completion and Scan Persistence", () => {
             assert.equal(invalidRes.statusCode, 401);
             assert.equal(nextCalled, false);
 
-            const signed = jwt.sign({ userId: "507f191e810c19729de860ea" }, process.env.JWT_SECRET, { expiresIn: "1h" });
+            const signed = jwt.sign({ userId: "507f191e810c19729de860ea" }, process.env.JWT_SECRET, { expiresIn: "1h", issuer: "linkguard" });
             const okRes = mockResponse();
             const okReq = { headers: { authorization: `Bearer ${signed}` } };
             authMiddleware(okReq, okRes, () => { nextCalled = true; });

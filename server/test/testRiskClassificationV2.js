@@ -171,6 +171,20 @@ describe("Risk Classification V2: Threat Risk Scoring & Thresholds", () => {
         assert.ok(!report.signals.redirects.some(s => s.id === "redirect.cross_domain"));
     });
 
+    test("H-2: HTTPS-to-HTTP downgrade combined with domain-to-IP emits both signals independently", async () => {
+        const report = await runMockedScan("https://example.org/a", {
+            handler: async (url) =>
+                url === "https://example.org/a"
+                    ? { statusCode: 302, headers: { location: "http://93.184.216.42/b" } }
+                    : { statusCode: 200, headers: fullHeaders() }
+        });
+        assert.ok(report.signals.redirects.some(s => s.id === "redirect.cross_domain_downgrade"));
+        assert.ok(report.signals.redirects.some(s => s.id === "redirect.domain_to_ip"));
+        assert.equal(report.assessment.threatScore, 30);
+        assert.equal(report.assessment.threatRisk, "MEDIUM");
+        assert.equal(report.assessment.securityPosture, "WEAK");
+    });
+
     test("HTTP-to-HTTPS upgrade => +0 threat pts, WEAK posture (HTTP hop was contacted), url.https AND url.http emitted", async () => {
         const report = await runMockedScan("http://example.com/", {
             handler: async (url) => {
@@ -274,7 +288,7 @@ describe("Risk Classification V2: Threat Risk Scoring & Thresholds", () => {
     });
 
     test("URL indicators: punycode (+10), public IP literal (+10), deep subdomain (+10)", async () => {
-        const puny = await runMockedScan("https://xn--pple-43d.com/", {
+        const puny = await runMockedScan("https://xn--bcher-kva.example.com/", {
             handler: async () => ({ statusCode: 200, headers: fullHeaders() })
         });
         assert.equal(puny.assessment.threatScore, 10);

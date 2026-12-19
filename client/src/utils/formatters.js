@@ -292,3 +292,67 @@ export function extractHostname(url) {
     return url;
   }
 }
+
+export function getReputationMeta(status) {
+  switch ((status || 'not_checked').toLowerCase()) {
+    case 'malicious':
+      return {
+        label: 'MALICIOUS',
+        color: 'var(--color-risk-critical)',
+        bg: 'var(--color-risk-critical-bg)',
+        border: 'var(--color-risk-critical-border)',
+        description: 'Confirmed malicious by external threat intelligence.',
+      };
+    case 'suspicious':
+      return {
+        label: 'SUSPICIOUS',
+        color: 'var(--color-risk-high)',
+        bg: 'var(--color-risk-high-bg)',
+        border: 'var(--color-risk-high-border)',
+        description: 'Flagged as suspicious by external threat intelligence.',
+      };
+    case 'clean':
+      return {
+        label: 'CLEAN (NO MATCHES)',
+        color: 'var(--color-risk-low)',
+        bg: 'var(--color-risk-low-bg)',
+        border: 'var(--color-risk-low-border)',
+        description: 'Checked providers reported no known matches. Clean reputation does not guarantee safety.',
+      };
+    case 'unavailable':
+      return {
+        label: 'UNAVAILABLE',
+        color: 'var(--color-risk-medium)',
+        bg: 'var(--color-risk-medium-bg)',
+        border: 'var(--color-risk-medium-border)',
+        description: 'One or more external threat intelligence providers were unavailable. Unavailability is never treated as clean.',
+      };
+    case 'not_checked':
+    default:
+      return {
+        label: 'NOT CHECKED',
+        color: 'var(--color-text-secondary)',
+        bg: 'var(--color-surface-muted)',
+        border: 'var(--color-border)',
+        description: 'No third-party threat intelligence or URL reputation provider was consulted.',
+      };
+  }
+}
+
+/**
+ * Validates that a scan record satisfies the Risk Classification V2 schema.
+ * Legacy V1 scan records are retired by backend API policy (HTTP 422).
+ */
+export function isValidV2ScanReport(scan) {
+  if (!scan || typeof scan !== 'object') return false;
+  const a = scan.assessment;
+  return Boolean(
+    scan.schemaVersion === 2 &&
+    a &&
+    a.threatRisk &&
+    a.securityPosture &&
+    a.inspectionConfidence &&
+    a.policyStatus &&
+    typeof a.threatScore === 'number'
+  );
+}

@@ -1,0 +1,327 @@
+{
+  "schemaVersion": 1,
+  "datasetVersion": "1.0.0",
+  "description": "Offline benchmark dataset for LinkGuard threat classification and security posture evaluation.",
+  "samples": [
+    {
+      "id": "benign-01",
+      "url": "https://example.com/",
+      "label": "benign",
+      "expectedPosture": "STRONG",
+      "split": "train",
+      "inspection": {
+        "originalUrl": "https://example.com/",
+        "finalUrl": "https://example.com/",
+        "statusCode": 200,
+        "contentType": "text/html; charset=utf-8",
+        "responseBytes": 1256,
+        "redirectCount": 0,
+        "redirectChain": [],
+        "securityHeaders": {
+          "strictTransportSecurity": true,
+          "contentSecurityPolicy": true,
+          "xContentTypeOptions": true,
+          "xFrameOptions": true,
+          "referrerPolicy": true,
+          "permissionsPolicy": true,
+          "cspHasFrameAncestors": false
+        }
+      }
+    },
+    {
+      "id": "benign-02",
+      "url": "https://wikipedia.org/",
+      "label": "benign",
+      "expectedPosture": "MODERATE",
+      "split": "train",
+      "inspection": {
+        "originalUrl": "https://wikipedia.org/",
+        "finalUrl": "https://www.wikipedia.org/",
+        "statusCode": 200,
+        "contentType": "text/html",
+        "responseBytes": 4200,
+        "redirectCount": 1,
+        "redirectChain": [
+          { "statusCode": 301, "from": "https://wikipedia.org/", "to": "https://www.wikipedia.org/" }
+        ],
+        "securityHeaders": {
+          "strictTransportSecurity": true,
+          "contentSecurityPolicy": false,
+          "xContentTypeOptions": true,
+          "xFrameOptions": true,
+          "referrerPolicy": true,
+          "permissionsPolicy": false,
+          "cspHasFrameAncestors": false
+        }
+      }
+    },
+    {
+      "id": "benign-03",
+      "url": "https://api.github.com/users/octocat",
+      "label": "benign",
+      "expectedPosture": "NOT_APPLICABLE",
+      "split": "train",
+      "inspection": {
+        "originalUrl": "https://api.github.com/users/octocat",
+        "finalUrl": "https://api.github.com/users/octocat",
+        "statusCode": 200,
+        "contentType": "application/json",
+        "responseBytes": 820,
+        "redirectCount": 0,
+        "redirectChain": [],
+        "securityHeaders": {}
+      }
+    },
+    {
+      "id": "benign-04",
+      "url": "http://neverssl.com/",
+      "label": "benign",
+      "expectedPosture": "WEAK",
+      "split": "val",
+      "inspection": {
+        "originalUrl": "http://neverssl.com/",
+        "finalUrl": "http://neverssl.com/",
+        "statusCode": 200,
+        "contentType": "text/html",
+        "responseBytes": 900,
+        "redirectCount": 0,
+        "redirectChain": [],
+        "securityHeaders": {}
+      }
+    },
+    {
+      "id": "benign-05",
+      "url": "https://docs.python.org/3/library/index.html",
+      "label": "benign",
+      "expectedPosture": "STRONG",
+      "split": "test",
+      "inspection": {
+        "originalUrl": "https://docs.python.org/3/library/index.html",
+        "finalUrl": "https://docs.python.org/3/library/index.html",
+        "statusCode": 200,
+        "contentType": "text/html",
+        "responseBytes": 12000,
+        "redirectCount": 0,
+        "redirectChain": [],
+        "securityHeaders": {
+          "strictTransportSecurity": true,
+          "contentSecurityPolicy": true,
+          "xContentTypeOptions": true,
+          "xFrameOptions": true,
+          "referrerPolicy": true,
+          "permissionsPolicy": true,
+          "cspHasFrameAncestors": true
+        }
+      }
+    },
+    {
+      "id": "benign-06",
+      "url": "https://mozilla.org/missing-page",
+      "label": "benign",
+      "expectedPosture": "NOT_APPLICABLE",
+      "split": "test",
+      "inspection": {
+        "originalUrl": "https://mozilla.org/missing-page",
+        "finalUrl": "https://www.mozilla.org/missing-page",
+        "statusCode": 404,
+        "contentType": "text/html",
+        "responseBytes": 640,
+        "redirectCount": 1,
+        "redirectChain": [
+          { "statusCode": 301, "from": "https://mozilla.org/missing-page", "to": "https://www.mozilla.org/missing-page" }
+        ],
+        "securityHeaders": {}
+      }
+    },
+    {
+      "id": "benign-07",
+      "url": "https://accounts.google.com/signin",
+      "label": "benign",
+      "expectedPosture": "STRONG",
+      "split": "val",
+      "inspection": {
+        "originalUrl": "https://accounts.google.com/signin",
+        "finalUrl": "https://accounts.google.com/signin",
+        "statusCode": 200,
+        "contentType": "text/html",
+        "responseBytes": 3500,
+        "redirectCount": 0,
+        "redirectChain": [],
+        "securityHeaders": {
+          "strictTransportSecurity": true,
+          "contentSecurityPolicy": true,
+          "xContentTypeOptions": true,
+          "xFrameOptions": true,
+          "referrerPolicy": true,
+          "permissionsPolicy": true,
+          "cspHasFrameAncestors": true
+        }
+      }
+    },
+    {
+      "id": "benign-08",
+      "url": "https://cloudflare.com/",
+      "label": "benign",
+      "expectedPosture": "STRONG",
+      "split": "train",
+      "inspection": {
+        "originalUrl": "https://cloudflare.com/",
+        "finalUrl": "https://www.cloudflare.com/",
+        "statusCode": 200,
+        "contentType": "text/html",
+        "responseBytes": 5100,
+        "redirectCount": 1,
+        "redirectChain": [
+          { "statusCode": 301, "from": "https://cloudflare.com/", "to": "https://www.cloudflare.com/" }
+        ],
+        "securityHeaders": {
+          "strictTransportSecurity": true,
+          "contentSecurityPolicy": true,
+          "xContentTypeOptions": true,
+          "xFrameOptions": true,
+          "referrerPolicy": true,
+          "permissionsPolicy": true,
+          "cspHasFrameAncestors": false
+        }
+      }
+    },
+    {
+      "id": "malicious-01",
+      "url": "https://paypal.com@evil-phish.example/login",
+      "label": "malicious",
+      "expectedPosture": "UNKNOWN",
+      "split": "train",
+      "inspectionError": {
+        "code": "URL_CREDENTIALS_REJECTED",
+        "message": "Embedded credentials rejected"
+      }
+    },
+    {
+      "id": "malicious-02",
+      "url": "https://xn--pple-43d.com/auth/verify",
+      "label": "malicious",
+      "expectedPosture": "WEAK",
+      "split": "train",
+      "inspection": {
+        "originalUrl": "https://xn--pple-43d.com/auth/verify",
+        "finalUrl": "http://93.184.216.34/collect",
+        "statusCode": 200,
+        "contentType": "text/html",
+        "responseBytes": 1800,
+        "redirectCount": 1,
+        "redirectChain": [
+          { "statusCode": 302, "from": "https://xn--pple-43d.com/auth/verify", "to": "http://93.184.216.34/collect" }
+        ],
+        "securityHeaders": {}
+      }
+    },
+    {
+      "id": "malicious-03",
+      "url": "https://a.b.c.secure-login-verify.example.org/reset",
+      "label": "malicious",
+      "expectedPosture": "WEAK",
+      "split": "val",
+      "inspection": {
+        "originalUrl": "https://a.b.c.secure-login-verify.example.org/reset",
+        "finalUrl": "http://harvest-creds.example.net/form",
+        "statusCode": 200,
+        "contentType": "text/html",
+        "responseBytes": 2100,
+        "redirectCount": 1,
+        "redirectChain": [
+          { "statusCode": 302, "from": "https://a.b.c.secure-login-verify.example.org/reset", "to": "http://harvest-creds.example.net/form" }
+        ],
+        "securityHeaders": {}
+      }
+    },
+    {
+      "id": "malicious-04",
+      "url": "https://bit.ly/3phish-demo",
+      "label": "malicious",
+      "expectedPosture": "WEAK",
+      "split": "test",
+      "inspection": {
+        "originalUrl": "https://bit.ly/3phish-demo",
+        "finalUrl": "http://93.184.216.42/dropper.exe",
+        "statusCode": 200,
+        "contentType": "application/octet-stream",
+        "responseBytes": 4096,
+        "redirectCount": 2,
+        "redirectChain": [
+          { "statusCode": 301, "from": "https://bit.ly/3phish-demo", "to": "https://hop1.bad-actor.org/stage" },
+          { "statusCode": 302, "from": "https://hop1.bad-actor.org/stage", "to": "http://93.184.216.42/dropper.exe" }
+        ],
+        "securityHeaders": {}
+      }
+    },
+    {
+      "id": "malicious-05",
+      "url": "http://203.0.113.55/admin/login",
+      "label": "malicious",
+      "expectedPosture": "WEAK",
+      "split": "train",
+      "inspection": {
+        "originalUrl": "http://203.0.113.55/admin/login",
+        "finalUrl": "https://relay-one.bad-site.org/step1",
+        "statusCode": 200,
+        "contentType": "text/html",
+        "responseBytes": 1200,
+        "redirectCount": 2,
+        "redirectChain": [
+          { "statusCode": 302, "from": "http://203.0.113.55/admin/login", "to": "https://relay-one.bad-site.org/step1" },
+          { "statusCode": 302, "from": "https://relay-one.bad-site.org/step1", "to": "https://relay-two.other-bad.org/step2" }
+        ],
+        "securityHeaders": {}
+      }
+    },
+    {
+      "id": "malicious-06",
+      "url": "https://login.microsoftonline.com@attacker-portal.org/",
+      "label": "malicious",
+      "expectedPosture": "UNKNOWN",
+      "split": "test",
+      "inspectionError": {
+        "code": "URL_CREDENTIALS_REJECTED",
+        "message": "Embedded credentials rejected"
+      }
+    },
+    {
+      "id": "malicious-07",
+      "url": "https://xn--80ak6aa92e.com/signin",
+      "label": "malicious",
+      "expectedPosture": "WEAK",
+      "split": "val",
+      "inspection": {
+        "originalUrl": "https://xn--80ak6aa92e.com/signin",
+        "finalUrl": "https://xn--80ak6aa92e.com/signin",
+        "statusCode": 200,
+        "contentType": "text/html",
+        "responseBytes": 1500,
+        "redirectCount": 0,
+        "redirectChain": [],
+        "securityHeaders": {}
+      },
+      "inspectionError": null
+    },
+    {
+      "id": "malicious-08",
+      "url": "https://1.2.3.4/redirect-chain",
+      "label": "malicious",
+      "expectedPosture": "WEAK",
+      "split": "train",
+      "inspection": {
+        "originalUrl": "https://1.2.3.4/redirect-chain",
+        "finalUrl": "https://final-phish.org/capture",
+        "statusCode": 200,
+        "contentType": "text/html",
+        "responseBytes": 900,
+        "redirectCount": 2,
+        "redirectChain": [
+          { "statusCode": 302, "from": "https://1.2.3.4/redirect-chain", "to": "https://hop-a.org/1" },
+          { "statusCode": 302, "from": "https://hop-a.org/1", "to": "https://final-phish.org/capture" }
+        ],
+        "securityHeaders": {}
+      }
+    }
+  ]
+}

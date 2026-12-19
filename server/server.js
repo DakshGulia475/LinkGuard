@@ -1,5 +1,6 @@
 import express from "express";
 import dotenv from "dotenv";
+import helmet from "helmet";
 import { fileURLToPath } from "node:url";
 import ipaddr from "ipaddr.js";
 import { connectDB } from "./config/db.js";
@@ -9,6 +10,7 @@ import scanRoutes from "./routes/scanRoutes.js";
 import corsMiddleware from "./middleware/corsMiddleware.js";
 import { errorHandler, notFoundHandler } from "./middleware/errorHandler.js";
 import { scanRateLimiter } from "./middleware/rateLimiter.js";
+import logger from "./utils/logger.js";
 
 dotenv.config();
 
@@ -88,11 +90,17 @@ if (process.env.TRUST_PROXY) {
     }
 }
 
+// 0b. Security Headers (CSP disabled on JSON API server so separate frontend/CORS is unaffected)
+app.use(helmet({
+    contentSecurityPolicy: false,
+    crossOriginResourcePolicy: { policy: "cross-origin" }
+}));
+
 // 1. CORS Preflight & Origin Handling
 app.use(corsMiddleware);
 
-// 2. Body Parser
-app.use(express.json());
+// 2. Body Parser (explicit 16kb limit for JSON API requests)
+app.use(express.json({ limit: "16kb" }));
 
 // 3. Health Check
 app.get("/health", (req, res) => {
@@ -119,12 +127,12 @@ const PORT = process.env.PORT || 5000;
 async function startServer() {
     try {
         await connectDB(process.env.MONGODB_URI);
-        console.log("mongoDB connection successful");
+        logger.info("MongoDB connection successful");
         app.listen(PORT, () => {
-            console.log(`LinkGuard server running on port ${PORT}`);
+            logger.info({ port: PORT }, "LinkGuard server running");
         });
     } catch (error) {
-        console.error("Failed to start server:", error);
+        logger.error({ err: error?.message }, "Failed to start server");
         process.exit(1);
     }
 }

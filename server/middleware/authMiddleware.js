@@ -28,7 +28,8 @@ const authMiddleware = (req, res, next) => {
             token,
             process.env.JWT_SECRET,
             {
-                algorithms: ["HS256"]
+                algorithms: ["HS256"],
+                issuer: "linkguard"
             }
         );
 

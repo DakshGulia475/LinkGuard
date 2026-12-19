@@ -418,8 +418,18 @@ function buildExecutiveSummary({
     inspectionConfidence,
     policyStatus,
     threatScore,
-    inspectionError
+    inspectionError,
+    reputationStatus = "not_checked"
 }) {
+    const repNote =
+        reputationStatus === "malicious"
+            ? " Confirmed malicious by external threat intelligence."
+            : reputationStatus === "unavailable"
+                ? " External threat intelligence was partially or fully unavailable."
+                : reputationStatus === "clean"
+                    ? " External threat intelligence reported no matches (not a guarantee of safety)."
+                    : " External reputation was not checked.";
+
     if (policyStatus === "REJECTED_INPUT") {
         const detail = describeInspectionError(inspectionError);
         return `Input URL was rejected before network inspection (${detail || "invalid input"}). Threat risk is ${threatRisk} (score ${threatScore}/100); no request was sent.`;
@@ -430,16 +440,16 @@ function buildExecutiveSummary({
     }
 
     if (threatRisk === "CRITICAL") {
-        return `Critical threat indicators detected (score ${threatScore}/100). Exercise extreme caution; reputation was not checked.`;
+        return `Critical threat indicators detected (score ${threatScore}/100). Exercise extreme caution.${repNote}`;
     }
     if (threatRisk === "HIGH") {
-        return `High threat indicators detected (score ${threatScore}/100). Review URL and redirect evidence carefully before trusting.`;
+        return `High threat indicators detected (score ${threatScore}/100). Review URL and redirect evidence carefully before trusting.${repNote}`;
     }
     if (threatRisk === "MEDIUM") {
-        return `Moderate threat indicators detected (score ${threatScore}/100). Security posture is ${securityPosture}; review the evidence carefully.`;
+        return `Moderate threat indicators detected (score ${threatScore}/100). Security posture is ${securityPosture}; review the evidence carefully.${repNote}`;
     }
     if (threatRisk === "LOW") {
-        return `Low heuristic threat indicators (score ${threatScore}/100) with ${inspectionConfidence} inspection confidence and ${securityPosture} security posture. LOW does not mean guaranteed safe; external reputation was not checked.`;
+        return `Low heuristic threat indicators (score ${threatScore}/100) with ${inspectionConfidence} inspection confidence and ${securityPosture} security posture. LOW does not mean guaranteed safe.${repNote}`;
     }
 
     const detail = describeInspectionError(inspectionError);
@@ -448,20 +458,210 @@ function buildExecutiveSummary({
         : `Insufficient evidence to verify threat risk. Confidence is ${inspectionConfidence} and security posture is ${securityPosture}; inconclusive inspections must not be treated as safe.`;
 }
 
+function appendPhase3Signals(signals, { threatIntel, domainAge, htmlAnalysis }) {
+    if (threatIntel && threatIntel.status && threatIntel.status !== "not_checked") {
+        if (threatIntel.status === "malicious") {
+            signals.push({
+                id: "reputation.confirmed_malicious",
+                severity: "high",
+                message: `External threat intelligence (${threatIntel.provider || "provider"}) flagged this URL as malicious.`,
+                points: 80,
+                category: "reputation",
+                evidence: {
+                    provider: threatIntel.provider,
+                    matches: threatIntel.matches || []
+                }
+            });
+        } else if (threatIntel.status === "suspicious") {
+            signals.push({
+                id: "reputation.suspicious",
+                severity: "high",
+                message: `External threat intelligence (${threatIntel.provider || "provider"}) flagged this URL as suspicious.`,
+                points: 35,
+                category: "reputation",
+                evidence: {
+                    provider: threatIntel.provider,
+                    matches: threatIntel.matches || []
+                }
+            });
+        } else if (threatIntel.status === "unavailable") {
+            signals.push({
+                id: "reputation.unavailable",
+                severity: "warning",
+                message: "One or more external threat intelligence providers were unavailable. Unavailability is never treated as clean.",
+                points: 0,
+                category: "reputation",
+                evidence: {
+                    checkedProviders: threatIntel.checkedProviders || []
+                }
+            });
+        } else if (threatIntel.status === "clean") {
+            signals.push({
+                id: "reputation.clean",
+                severity: "info",
+                message: `External threat intelligence (${threatIntel.provider || "providers"}) returned no known matches.`,
+                points: 0,
+                category: "reputation",
+                evidence: {
+                    checkedProviders: threatIntel.checkedProviders || []
+                }
+            });
+        }
+    }
+
+    if (domainAge && domainAge.status) {
+        if (domainAge.status === "available" && typeof domainAge.ageDays === "number") {
+            if (domainAge.ageDays < 30) {
+                signals.push({
+                    id: "domain.newly_registered",
+                    severity: "warning",
+                    message: `The registrable domain was registered ${domainAge.ageDays} day(s) ago. Newly registered domains carry higher phishing risk, though age alone does not prove maliciousness.`,
+                    points: 10,
+                    category: "domain",
+                    evidence: {
+                        domain: domainAge.domain,
+                        ageDays: domainAge.ageDays,
+                        registrationDate: domainAge.registrationDate
+                    }
+                });
+            } else if (domainAge.ageDays < 90) {
+                signals.push({
+                    id: "domain.young_domain",
+                    severity: "info",
+                    message: `The registrable domain is relatively young (${domainAge.ageDays} days old).`,
+                    points: 5,
+                    category: "domain",
+                    evidence: {
+                        domain: domainAge.domain,
+                        ageDays: domainAge.ageDays,
+                        registrationDate: domainAge.registrationDate
+                    }
+                });
+            }
+        } else if (
+            domainAge.status !== "not_checked" &&
+            domainAge.status !== "not_applicable"
+        ) {
+            signals.push({
+                id: "domain.age_unavailable",
+                severity: "info",
+                message: `Domain registration age could not be determined (${domainAge.reason || domainAge.status}). Unavailable age is never treated as a safety signal.`,
+                points: 0,
+                category: "domain",
+                evidence: {
+                    domain: domainAge.domain,
+                    status: domainAge.status
+                }
+            });
+        }
+    }
+
+    if (htmlAnalysis && htmlAnalysis.inspected) {
+        if (htmlAnalysis.hasCrossOriginForm && htmlAnalysis.passwordFieldCount > 0) {
+            signals.push({
+                id: "html.cross_origin_password_form",
+                severity: "high",
+                message: "Static HTML inspection detected a password input field submitting to a cross-origin domain.",
+                points: 25,
+                category: "html",
+                evidence: {
+                    passwordFieldCount: htmlAnalysis.passwordFieldCount,
+                    formActions: htmlAnalysis.formActions || []
+                }
+            });
+        } else if (htmlAnalysis.hasCrossOriginForm) {
+            signals.push({
+                id: "html.cross_origin_form",
+                severity: "warning",
+                message: "Static HTML inspection detected a form submitting to a different registrable domain.",
+                points: 10,
+                category: "html",
+                evidence: {
+                    formActions: htmlAnalysis.formActions || []
+                }
+            });
+        } else if (htmlAnalysis.passwordFieldCount > 0) {
+            signals.push({
+                id: "html.password_field",
+                severity: "info",
+                message: `Static HTML inspection detected ${htmlAnalysis.passwordFieldCount} password input field(s).`,
+                points: 0,
+                category: "html",
+                evidence: {
+                    passwordFieldCount: htmlAnalysis.passwordFieldCount
+                }
+            });
+        }
+
+        if (htmlAnalysis.hasInsecureFormAction) {
+            signals.push({
+                id: "html.insecure_form_action",
+                severity: "warning",
+                message: "Static HTML inspection detected an HTTPS page submitting a form over unencrypted HTTP.",
+                points: 15,
+                category: "html",
+                evidence: { formActions: htmlAnalysis.formActions || [] }
+            });
+        }
+
+        if (htmlAnalysis.hasSuspiciousFormScheme) {
+            signals.push({
+                id: "html.suspicious_form_action",
+                severity: "high",
+                message: "Static HTML inspection detected a form with a javascript: or data: action URI.",
+                points: 20,
+                category: "html",
+                evidence: { formActions: htmlAnalysis.formActions || [] }
+            });
+        }
+
+        if (htmlAnalysis.hasExternalMetaRefresh) {
+            signals.push({
+                id: "html.meta_refresh",
+                severity: "warning",
+                message: "Static HTML inspection detected a <meta http-equiv=\"refresh\"> redirect to an external domain.",
+                points: 15,
+                category: "html",
+                evidence: { metaRefreshes: htmlAnalysis.metaRefreshes || [] }
+            });
+        }
+
+        if (htmlAnalysis.hasHiddenIframe || htmlAnalysis.hasObfuscatedScript) {
+            signals.push({
+                id: "html.suspicious_patterns",
+                severity: "warning",
+                message: "Static HTML inspection detected hidden iframe or obfuscated script patterns.",
+                points: 15,
+                category: "html",
+                evidence: {
+                    hasHiddenIframe: Boolean(htmlAnalysis.hasHiddenIframe),
+                    hasObfuscatedScript: Boolean(htmlAnalysis.hasObfuscatedScript)
+                }
+            });
+        }
+    }
+}
+
 function generateRiskReport(
     inputUrl,
     inspection = null,
-    inspectionError = null
+    inspectionError = null,
+    context = {}
 ) {
     const partial = inspectionError?.partialInspection ?? null;
     const result = inspection ?? partial;
     const hopTelemetry = result?.hopTelemetry ?? [];
+    const threatIntel = context?.threatIntel ?? null;
+    const domainAge = context?.domainAge ?? result?.domainAge ?? null;
+    const htmlAnalysis = context?.htmlAnalysis ?? result?.htmlAnalysis ?? null;
 
     const { signals, redirectAnalysis, tlsFailed } = analyzeUrlDetailed(
         inputUrl,
         inspection,
         inspectionError
     );
+
+    appendPhase3Signals(signals, { threatIntel, domainAge, htmlAnalysis });
 
     // Emit HTTP security header observation signal for posture visibility (0 threat points)
     if (
@@ -527,13 +727,30 @@ function generateRiskReport(
         )
         .map(signal => signal.message);
 
+    const reputation = threatIntel
+        ? {
+            status: threatIntel.status || "not_checked",
+            provider: threatIntel.provider ?? null,
+            checkedProviders: threatIntel.checkedProviders || [],
+            matches: threatIntel.matches || [],
+            checkedAt: threatIntel.checkedAt ?? null
+        }
+        : {
+            status: "not_checked",
+            provider: null,
+            checkedProviders: [],
+            matches: [],
+            checkedAt: null
+        };
+
     const summary = buildExecutiveSummary({
         threatRisk,
         securityPosture: postureResult.securityPosture,
         inspectionConfidence,
         policyStatus,
         threatScore: scoring.threatScore,
-        inspectionError
+        inspectionError,
+        reputationStatus: reputation.status
     });
 
     const sanitizedHopTelemetry = hopTelemetry.map(hop => ({
@@ -574,7 +791,10 @@ function generateRiskReport(
                 signal =>
                     signal.id.startsWith("http.") ||
                     signal.id.startsWith("inspection.")
-            )
+            ),
+            reputation: signals.filter(signal => signal.id.startsWith("reputation.")),
+            domain: signals.filter(signal => signal.id.startsWith("domain.")),
+            html: signals.filter(signal => signal.id.startsWith("html."))
         },
 
         inspection: {
@@ -598,17 +818,20 @@ function generateRiskReport(
             redirectTransitionCounts: redirectAnalysis.counts,
             telemetry,
 
-            securityHeaders: result?.securityHeaders ?? null
+            securityHeaders: result?.securityHeaders ?? null,
+            domainAge,
+            htmlAnalysis
         },
 
-        reputation: {
-            status: "not_checked",
-            provider: null
-        },
+        reputation,
 
         limitations: [
-            "External threat reputation was not checked (status: not_checked).",
-            "Rule-based URL, redirect, and header checks cannot detect every phishing or malware site.",
+            reputation.status === "not_checked"
+                ? "External threat reputation was not checked (status: not_checked)."
+                : reputation.status === "unavailable"
+                    ? "One or more external threat reputation providers were unavailable; unavailability never implies safety."
+                    : `External threat reputation status: ${reputation.status}${reputation.provider ? ` (${reputation.provider})` : ""}.`,
+            "Rule-based URL, redirect, HTML, and header checks cannot detect every phishing or malware site.",
             "A LOW threat risk rating is not a guarantee that a website is safe.",
             "A phishing website can have valid HTTPS and STRONG security headers; conversely, a legitimate site can have WEAK security posture."
         ]

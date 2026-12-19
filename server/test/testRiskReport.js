@@ -60,7 +60,7 @@ test("report has the complete V2-only schema and honest reputation limitations",
     assert.equal(report.assessment.status, undefined);
     assert.deepEqual(
         Object.keys(report.signals),
-        ["url", "redirects", "tls", "http"]
+        ["url", "redirects", "tls", "http", "reputation", "domain", "html"]
     );
 
     for (const group of Object.values(report.signals)) {

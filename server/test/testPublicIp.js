@@ -1,6 +1,8 @@
+import test from "node:test";
+import assert from "node:assert/strict";
 import isPublicIp from "../utils/isPublicIp.js";
 
-const ips = [
+const cases = [
     ["1.1.1.1", true],
     ["8.8.8.8", true],
     ["192.168.1.1", false],
@@ -16,8 +18,6 @@ const ips = [
     ["::ffff:8.8.8.8", true],
     ["not-an-ip", false],
     ["", false],
-
-    // Additional special-purpose address checks
     ["0.0.0.0", false],
     ["100.64.0.1", false],
     ["192.0.2.1", false],
@@ -28,19 +28,12 @@ const ips = [
     ["ff02::1", false]
 ];
 
-let passed = 0;
-let failed = 0;
-
-for (const [ip, expected] of ips) {
-    const actual = isPublicIp(ip);
-    const ok = actual === expected;
-
-    console.log(
-        `${ip || "(empty)"} -> ${actual} | ${ok ? "PASS" : "FAIL"}`
-    );
-
-    if (ok) passed++;
-    else failed++;
-}
-
-console.log(`\nSummary: ${passed}/${ips.length} passed, ${failed} failed`);
+test("isPublicIp validates public vs private/reserved IPv4 and IPv6 addresses", () => {
+    for (const [ip, expected] of cases) {
+        assert.equal(
+            isPublicIp(ip),
+            expected,
+            `Expected isPublicIp(${JSON.stringify(ip)}) === ${expected}`
+        );
+    }
+});
